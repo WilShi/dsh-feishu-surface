@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/extensions/feishu-surface/README.md
+/:
+  en: b3699e89719b0929
+  zh: ae531b507113f82d
+/deepseek-ai-dsh-feishu-surface:
+  en: 592327fc2800e35a
+  zh: a97d83bad5981973
+/deepseek-ai-dsh-feishu-surface/summary:
+  en: 0ab192a5e4b5b459
+  zh: bfc5e65101dc644d
+/deepseek-ai-dsh-feishu-surface/table-of-contents:
+  en: 122f0d41696980b1
+  zh: 7c1905b4f0c2f044
+/deepseek-ai-dsh-feishu-surface/use-this-package:
+  en: 5257333a0a5a7b6d
+  zh: bb05b1b87fe13411
+/deepseek-ai-dsh-feishu-surface/understand-the-implementation:
+  en: 22ac5d8fe5e2fa2f
+  zh: ab526b86025d8320
+/deepseek-ai-dsh-feishu-surface/model-experience:
+  en: 215e7ba838619b7b
+  zh: 215e7ba838619b7b
+/deepseek-ai-dsh-feishu-surface/model-experience/feishu-turns-and-outbound-files:
+  en: 0cab644a06e33af6
+  zh: 09071faa00a6470b
+/deepseek-ai-dsh-feishu-surface/model-experience/feishu-turns-and-outbound-files/what-the-model-sees:
+  en: b4acece0fd704544
+  zh: 4e0b6f7391b5ac0e
+/deepseek-ai-dsh-feishu-surface/model-experience/feishu-turns-and-outbound-files/token-effect:
+  en: b111dfb3f618dc7f
+  zh: 0f36dbc0057a0dfa
+/deepseek-ai-dsh-feishu-surface/model-experience/feishu-turns-and-outbound-files/kv-cache-effect:
+  en: dee44fa282b80adf
+  zh: 552945fd382316e1
+/deepseek-ai-dsh-feishu-surface/known-limitations-and-deferred-work:
+  en: adea4e9668a18514
+  zh: 5e549b223b4984cd
+/deepseek-ai-dsh-feishu-surface/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

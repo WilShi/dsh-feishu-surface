@@ -1,0 +1,70 @@
+---
+description: "Use Feishu or Lark as a complete DSH chat client with streaming cards and operational controls."
+kind: "package-bundle"
+---
+
+# @deepseek-ai/dsh-feishu-surface
+
+English | [中文](README.zh.md)
+
+## Summary
+
+The DSH command menu localizes `/feishu-status` titles and descriptions while retaining its original Host command and status behavior. An unconfigured command returns an actionable setup diagnostic in the locale resolved for that mounted plugin.
+
+This package turns a Feishu or Lark bot into a DSH client. It streams answers in cards, renders approval and question interactions, transfers images and files, and exposes localized controls for workspaces, Sessions, models, permission presets, plans, and Agent presets. The official Feishu CLI connector remains responsible for Feishu OpenAPI tools; this package owns the conversational client surface.
+
+## Table of Contents
+
+- [Use this package](#use-this-package)
+- [Understand the implementation](#understand-the-implementation)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
+
+<a id="use-this-package"></a>
+## Use this package
+
+The Desktop Web composition mounts the surface in an unconfigured state. Open Settings > Feishu for guided setup: one QR scan can create a new app or list and complete an existing app, including its bot capability, scopes, long-connection events, card callback, published version, and profile credentials. Manual setup validates an existing `appId` and `appSecret` before saving; leaving the secret blank preserves the stored value. Both paths preserve unrelated profile rows, back up an existing profile patch, and apply through profile reload. Environment variables `FEISHU_APP_ID` and `FEISHU_APP_SECRET` remain supported. Existing `$DSH_HOME/feishu` Session mappings and surface state remain in place.
+
+Desktop upgrades replace the retired `@dsh-feishu/dsh-feishu` row automatically. The startup migration keeps its complete config and comments, removes only the retired bundle from the enabled bundle list, retains the old dependency for rollback, and creates verified backups before either profile file changes.
+
+In Feishu, send `help` or `帮助` to open the localized action panel. The panel provides workspace creation and switching, Session search and switching, model and Agent preset selection, status, logs, and other supported operations. Ordinary text, images, files, rich posts, and video attachments enter the current DSH Session. DSH replies through one live card and a final notification message.
+
+`/model` validates and applies the choice through the official Session controller before saving the deployment default. `/schedule` reads the official Host schedule service and displays one-time, interval, daily, weekly, and cron reminders with localized state. The scoped `send_file` tool sends a validated workspace file back to the bound Feishu chat.
+
+<a id="understand-the-implementation"></a>
+## Understand the implementation
+
+Feishu diagnostics use stderr, including the unconfigured-state setup hint. When the launcher supplies application readiness, that hint waits for successful startup and is cancelled when a help or failed-startup tree is disposed; hosts without readiness retain the immediate hint. Application stdout remains available for the Web startup URL and protocol output. File logging, rotation and the `FEISHU_DEBUG` filter are independent of the console stream.
+
+The transport uses Feishu's long WebSocket connection. One durable map binds each chat to a DSH Session and selected workspace. The bridge drives the official Agent, Session query, schedule, Workspace registry, approval, question, attachment, model-selection, permission, plan, and Agent-preset services through their registered APIs. Durable maps and recoverable queue state use serialized atomic writes with bounded Windows replacement retries. A bounded memory transport provides deterministic Loader and end-to-end tests without external credentials; it tolerates JSON files observed during an in-progress write and discards persistently malformed input after a bounded grace period.
+
+<a id="model-experience"></a>
+## Model Experience
+
+### Feishu turns and outbound files
+
+#### What the model sees
+
+Accepted Feishu text and native image or file references enter the same logged user message path as the Web client. The scoped `send_file` tool is visible only for a Session bound to a Feishu chat.
+
+#### Token effect
+
+Inbound text, attachment notes, and tool schemas add the same data-dependent request tokens as their Web equivalents. Card rendering and control-panel actions add no model tokens.
+
+#### KV Cache effect
+
+Stable tool and prompt prefixes remain reusable while the active Agent preset and tool set are unchanged. New Feishu messages append request content; switching a preset or permission composition can change the reusable prefix.
+
+## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- Feishu credentials and Open Platform permissions are required for a real bot; keyless tests use the memory transport.
+- Feishu card and file limits still apply. Oversized trace output is summarized or exported as a file, and outbound files are rejected above the platform limit.
+- A chat is bound to one active Session at a time, while the Session browser can still search and resume other authorized Sessions.
+
+<a id="dev-note"></a>
+### Dev Note
+
+None.
