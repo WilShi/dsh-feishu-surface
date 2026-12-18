@@ -102,3 +102,25 @@ test('identical sequential payloads are not sent twice', async () => {
     await settle(m, 'c');
     assert.equal(tr.updateCalls, 1);
 });
+
+
+test('global interval spaces updates across chats', async () => {
+    const times = [];
+    const tr = fakeTransport(async () => { times.push(Date.now()); await sleep(2); });
+    const m = new StreamingCardManager(tr, { throttleMs: 0, globalIntervalMs: 30, maxRetries: 0 });
+    await m.open('a', 'ta');
+    await m.open('b', 'tb');
+    m.patch('a', snapshot('A'));
+    m.patch('b', snapshot('B'));
+    await Promise.all([m.active.get('a').flushPromise, m.active.get('b').flushPromise]);
+    assert.equal(times.length, 2);
+    assert.ok(Math.max(...times) - Math.min(...times) >= 20, 'cross-chat patches were not spaced');
+});
+
+test('the streaming content buffer keeps a bounded tail', async () => {
+    const { capStreamContent, MAX_STREAM_CONTENT_CHARS } = await import('../src/cards/StreamingCardController.js');
+    const capped = capStreamContent('x'.repeat(MAX_STREAM_CONTENT_CHARS + 20) + 'TAIL');
+    assert.equal(capped.length, MAX_STREAM_CONTENT_CHARS);
+    assert.ok(capped.endsWith('TAIL'));
+    assert.ok(capped.startsWith('…'));
+});

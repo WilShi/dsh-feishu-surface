@@ -14,15 +14,28 @@ import { buildAgentPresetPickerCard, buildConfirmCard, buildInputCard, buildMode
 import { buildSessionDetailCard, buildSessionsCard } from '../../cards/session-list.js';
 import { permissionPresetLabel, t } from '../../i18n/index.js';
 import { panelConfirmCopy, panelInputCopy } from '../types.js';
-/** `menu` — the palette root (sync; built by the Bridge's business side). */
+/** `menu` — the dashboard root: live state + recent sessions + primary actions. */
 export class MenuViewState {
     key = 'menu';
-    asyncData = false;
-    render(ctx, chatId, view) {
+    asyncData = true;
+    async render(ctx, chatId, view) {
         const page = view.kind === 'menu' ? view.page : 0;
-        return Promise.resolve(ctx.buildMenuCard(chatId, page));
+        // Reuse the same scope rule as the Sessions list. This is cached and
+        // projection-title based, so recent rows load without a full title fold.
+        const visibility = ctx.sessionVisibility;
+        const scope = visibility === 'chat' ? 'chat' : visibility === 'workspace' ? 'workspace' : 'all';
+        let rows = [];
+        try {
+            rows = await ctx.loadSessions(chatId, false, scope) ?? [];
+        }
+        catch (error) {
+            // The dashboard block is additive; the menu itself must still work.
+            ctx.logger?.warn?.(`dashboard session load failed: ${String(error)}`);
+        }
+        return ctx.buildMenuCard(chatId, page, rows);
     }
 }
+
 /** `input` — a text-input sub-view (sync; copy lives in types.ts). */
 export class InputViewState {
     key = 'input';
@@ -101,11 +114,13 @@ export class SessionsViewState {
             : ctx.sessionVisibility === 'workspace'
                 ? ['workspace', 'chat']
                 : ['all', 'workspace', 'chat'];
-        const rows = await ctx.loadSessions(chatId, archived, scope);
+        const page = view.kind === 'sessions' && Number.isInteger(view.page) ? view.page : 0;
+        const rows = await ctx.loadSessions(chatId, archived, scope, query);
         return buildSessionsCard(rows ?? [], archived, query, {
             scope,
             availableScopes,
             workspacePath: ctx.workspaceCwd(chatId),
+            page,
         });
     }
 }

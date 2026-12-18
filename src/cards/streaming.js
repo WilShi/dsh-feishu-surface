@@ -20,6 +20,8 @@ import { buildCard } from './render.js';
 const DEFAULT_MAX_RETRIES = 4;
 /** Retry backoff never exceeds this. */
 const DEFAULT_MAX_RETRY_DELAY_MS = 5000;
+/** Global update budget across chats (Feishu's update channels share one quota). */
+const DEFAULT_GLOBAL_INTERVAL_MS = 200;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -36,6 +38,9 @@ export class StreamingCardManager {
     throttleMs;
     maxRetries;
     maxRetryDelayMs;
+    globalIntervalMs;
+    /** Earliest instant the next updateCard may start across ALL chats. */
+    globalNextAt = 0;
     logger;
     /**
      * @param transport - the Feishu transport used to send and patch cards.
@@ -46,6 +51,7 @@ export class StreamingCardManager {
         this.throttleMs = Math.max(0, options.throttleMs ?? 400);
         this.maxRetries = Math.max(0, options.maxRetries ?? DEFAULT_MAX_RETRIES);
         this.maxRetryDelayMs = Math.max(this.throttleMs, options.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS);
+        this.globalIntervalMs = Math.max(0, options.globalIntervalMs ?? DEFAULT_GLOBAL_INTERVAL_MS);
         this.logger = options.logger ?? { warn: () => { }, debug: () => { } };
     }
     /**
@@ -146,6 +152,7 @@ export class StreamingCardManager {
      * attempt starts no earlier than throttleMs after the previous attempt
      * STARTED (so a fast stream cannot turn into back-to-back patches).
      * A failed patch keeps the latest snapshot and retries with backoff.
+ * A shared global minimum interval caps total updateCard throughput.
      * @param card - the active card entry to drain.
      */
     async flush(card) {
@@ -163,9 +170,11 @@ export class StreamingCardManager {
     }
     async drain(card) {
         while (card.pending !== null) {
-            const waitMs = card.nextAttemptAt - Date.now();
-            if (waitMs > 0)
+            const waitMs = Math.max(card.nextAttemptAt, this.globalNextAt) - Date.now();
+            if (waitMs > 0) {
                 await sleep(waitMs);
+                continue;
+            }
             if (card.pending === null)
                 break;
             const snapshot = card.pending;
@@ -176,6 +185,9 @@ export class StreamingCardManager {
                 card.nextAttemptAt = Date.now() + this.throttleMs;
                 continue;
             }
+            // Reserve this slot across chats before any await so two chats
+            // cannot both fire their updates in the same tick.
+            this.globalNextAt = Date.now() + this.globalIntervalMs;
             const startedAt = Date.now();
             try {
                 this.logger.debug(`streaming patch ${card.chatId}: card ${card.messageId} -> ${snapshot.status} (${snapshot.content.length} chars, ${snapshot.rows.length} rows)`);

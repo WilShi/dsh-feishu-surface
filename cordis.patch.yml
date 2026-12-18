@@ -5,8 +5,3 @@
         locale: zh-CN
         sessionVisibility: chat
 
-    - id: tool-ask-user
-      name: '@deepseek-ai/dsh-tool-ask-user'
-
-    - id: schedule
-      name: '@deepseek-ai/dsh-schedule'

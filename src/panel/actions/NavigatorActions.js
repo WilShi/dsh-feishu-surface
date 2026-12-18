@@ -67,6 +67,23 @@ export class SessionSelectAction extends PanelAction {
         await ctx.pushPanel(action.chatId, { kind: 'session-detail', sessionId });
     }
 }
+/** `session-page` — flip to another 20-row page of the sessions list. */
+export class SessionPageAction extends PanelAction {
+    kind = 'session-page';
+    allowedWhileWorking = true;
+    isTransition() {
+        return true;
+    }
+    async transition(ctx, action) {
+        const view = ctx.panelViewFor(action.chatId);
+        if (view.kind !== 'sessions')
+            return;
+        const page = Number(action.value.page);
+        if (!Number.isInteger(page) || page < 0)
+            return;
+        await ctx.replacePanel(action.chatId, { ...view, page });
+    }
+}
 /** `sessions-archived-toggle` — flip active ⇄ archived on the sessions view. */
 export class SessionsArchivedToggleAction extends PanelAction {
     kind = 'sessions-archived-toggle';
@@ -82,6 +99,7 @@ export class SessionsArchivedToggleAction extends PanelAction {
         await ctx.replacePanel(action.chatId, {
             kind: 'sessions',
             archived,
+            page: 0,
             ...(scope !== undefined ? { scope } : {}),
             ...(query !== undefined ? { query } : {}),
         });
@@ -120,6 +138,7 @@ export class SessionScopeAction extends PanelAction {
             kind: 'sessions',
             archived,
             scope: requested,
+            page: 0,
             ...(query !== undefined ? { query } : {}),
         });
     }
@@ -302,6 +321,7 @@ export const NAVIGATOR_ACTIONS = [
     new PanelRefreshAction(),
     new SessionSelectAction(),
     new SessionsArchivedToggleAction(),
+    new SessionPageAction(),
     new SessionFindAction(),
     new SessionScopeAction(),
     new SessionRenameAction(),

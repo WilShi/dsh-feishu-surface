@@ -254,9 +254,10 @@ export class Bridge {
     commands = new CommandRegistry();
     constructor(options) {
         this.options = options;
-        this.restoreSurfaceState();
+        const restoredState = this.restoreSurfaceState();
         this.streaming = new StreamingCardController(this.streamingHost());
         this.panel = new PanelController(this.panelHost());
+        this.panel.restoreState(restoredState?.panel);
         this.interactions = new InteractionCardController(this.interactionHost());
         this.pruneInactiveChatState();
         options.transport.onMessage((message) => {
@@ -351,6 +352,7 @@ export class Bridge {
         activity.sort((left, right) => left[1] - right[1]);
         for (const [chatId, at] of activity)
             this.chatActivity.set(chatId, at);
+        return state;
     }
     /** Atomically persist dedup, pending files, queued turns and topic ownership. */
     async persistSurfaceState() {
@@ -363,6 +365,7 @@ export class Bridge {
             requesterOpenIds: Object.fromEntries(this.requesterOpenIds),
             chatTypes: Object.fromEntries(this.chatTypes),
             chatActivity: Object.fromEntries(this.chatActivity),
+            panel: this.panel.snapshotState(),
         });
     }
     /** Mark one chat recently active and reclaim only unprotected LRU chats. */
@@ -475,7 +478,7 @@ export class Bridge {
             logger: this.options.logger,
             renderPanelView: (chatId, view) => this.panelViews.render(this.panelViewContext(), chatId, view),
             isAsyncView: (view) => this.panelViews.isAsync(view),
-            buildMenuCard: (chatId, page) => this.buildPanelCardFor(chatId, page),
+            buildMenuCard: (chatId, page, recentSessions) => this.buildPanelCardFor(chatId, page, recentSessions),
             syncCard: (chatId) => this.streaming.syncCard(chatId),
             resultCard: (chatId, result) => this.replyResultCard(chatId, result),
             text: (chatId, text) => this.options.transport.sendText(chatId, text),
@@ -487,8 +490,8 @@ export class Bridge {
      *  on Bridge internals (see `panel/views/PanelViewContext.ts`). */
     panelViewContext() {
         return {
-            buildMenuCard: (chatId, page) => this.buildPanelCardFor(chatId, page),
-            loadSessions: (chatId, archived, scope) => this.loadSessions(chatId, archived, scope),
+            buildMenuCard: (chatId, page, recentSessions) => this.buildPanelCardFor(chatId, page, recentSessions),
+            loadSessions: (chatId, archived, scope, query) => this.loadSessions(chatId, archived, scope, query),
             sessionVisibility: this.options.sessionVisibility ?? 'workspace',
             sessionDetail: (chatId, sessionId) => this.sessionDetailView(chatId, sessionId),
             listProjects: (roots) => listProjects(roots),
@@ -575,7 +578,7 @@ export class Bridge {
             resumeSession: (chatId, sessionId, cwd) => this.resumeSession(chatId, sessionId, cwd),
             forkSession: (chatId, sessionId, cwd) => this.forkSession(chatId, sessionId, cwd),
             exportSessionLog: (chatId, sessionId) => this.exportSessionLog(chatId, sessionId),
-            loadSessions: (chatId, archived, scope) => this.loadSessions(chatId, archived, scope),
+            loadSessions: (chatId, archived, scope, query) => this.loadSessions(chatId, archived, scope, query),
             currentModelSelection: (chatId) => this.currentModelSelection(chatId),
             selectModel: (chatId, selection) => this.selectModel(chatId, selection),
             loadModelOptions: () => this.loadModelOptions(),
@@ -599,10 +602,10 @@ export class Bridge {
         this.disposeEvents();
         this.disposeStream();
         this.interactions.dispose();
-        this.panel.dispose();
         this.streaming.dispose();
         await Promise.allSettled([...this.chatTasks.values()]);
         await this.persistSurfaceState();
+        this.panel.dispose();
         this.pendingInbound.clear();
         this.queued.clear();
         this.queueCards.clear();
@@ -949,7 +952,7 @@ export class Bridge {
      * @param chatId - the requesting chat.
      * @returns session rows, or `undefined` when listing is unavailable.
      */
-    async loadSessions(chatId, archived = false, scope = this.options.sessionVisibility ?? 'workspace') {
+    async loadSessions(chatId, archived = false, scope = this.options.sessionVisibility ?? 'workspace', query) {
         const configuredVisibility = this.options.sessionVisibility ?? 'workspace';
         const effectiveScope = effectiveSessionScope(configuredVisibility, scope);
         const scopeOptions = {
@@ -960,7 +963,11 @@ export class Bridge {
         let listed;
         if (this.options.listSessions !== undefined) {
             try {
-                listed = await this.options.listSessions({ scope: effectiveScope, ...scopeOptions });
+                listed = await this.options.listSessions({
+                    scope: effectiveScope,
+                    ...scopeOptions,
+                    ...(typeof query === 'string' && query.trim() !== '' ? { query: query.trim() } : {}),
+                });
             }
             catch (error) {
                 this.options.logger.warn(`[feishu] session list query failed; falling back to bound sessions: ${String(error)}`);
@@ -981,7 +988,14 @@ export class Bridge {
         // Archive filtering needs the host archive set; without the seam every
         // session is active.
         const archivedIds = await this.loadArchivedSessionIds();
-        return filterArchivedSessionRows(rows, archivedIds, archived);
+        rows = filterArchivedSessionRows(rows, archivedIds, archived);
+        const needle = typeof query === 'string' ? query.trim().toLowerCase() : '';
+        if (needle !== '') {
+            rows = rows.filter((row) => row.sessionId.toLowerCase().includes(needle) ||
+                (row.title ?? '').toLowerCase().includes(needle) ||
+                (row.cwd ?? '').toLowerCase().includes(needle));
+        }
+        return rows;
     }
     /** Fallback rows derived only from chat->session bindings (query unavailable/failed). */
     boundSessionRows(chatId) {
@@ -1000,6 +1014,7 @@ export class Bridge {
                     : t('sessions.degraded.chat', { chat }),
                 cwd: this.options.sessionMap.cwdFor(chat),
                 createdAt: 0,
+                lastActivityAt: 0,
                 live: this.options.agentStore.get(sessionId) !== undefined,
                 persisted: false,
                 current: sessionId === current,
@@ -1036,7 +1051,10 @@ export class Bridge {
         if (this.options.readSession !== undefined) {
             try {
                 const log = await this.options.readSession(sessionId);
-                messageCount = log.events.length;
+                for (const event of log.events) {
+                    if (event?.type === 'user/message' || event?.type === 'assistant/message')
+                        messageCount += 1;
+                }
                 for (let index = log.events.length - 1; index >= 0; index -= 1) {
                     const event = log.events[index];
                     if (event?.type !== 'assistant/message')
@@ -1063,6 +1081,7 @@ export class Bridge {
             title: row.title,
             cwd: row.cwd,
             createdAt: row.createdAt,
+            lastActivityAt: row.lastActivityAt ?? row.createdAt,
             messageCount,
             lastSummary,
             live: row.live,
@@ -1102,15 +1121,28 @@ export class Bridge {
      *  by category (session → chat → system) so the palette reads as sections
      *  regardless of registration order. */
     panelCommands() {
-        const categoryOrder = ['session', 'chat', 'system'];
+        // Split the oversized System block into focused groups so no page goes
+        // over the 8-button budget (the old page 2 had ten system buttons).
+        const categoryOrder = ['session', 'chat', 'config', 'diagnostics', 'system'];
+        const configNames = new Set(['model', 'mode', 'permission', 'plan', 'schedule']);
+        const diagnosticNames = new Set(['status', 'feishu-status', 'log', 'export']);
+        const categoryFor = (command) => {
+            if (command.category !== 'system')
+                return command.category;
+            if (configNames.has(command.name))
+                return 'config';
+            if (diagnosticNames.has(command.name))
+                return 'diagnostics';
+            return 'system';
+        };
         return [...this.commands.list()]
             .filter((command) => command.hiddenFromPanel !== true)
-            .sort((a, b) => categoryOrder.indexOf(a.category) - categoryOrder.indexOf(b.category))
             .map((command) => ({
             name: command.name,
             buttonLabel: command.buttonLabel ?? command.name,
-            category: command.category,
-        }));
+            category: categoryFor(command),
+        }))
+            .sort((a, b) => categoryOrder.indexOf(a.category) - categoryOrder.indexOf(b.category));
     }
     /** Open (or page) the control panel: a fresh card + reset stack. */
     async openPanel(chatId, page = 0) {
@@ -1176,7 +1208,7 @@ export class Bridge {
         this.panelRefreshTimers.set(chatId, timer);
     }
     /** Construct the panel card for a chat at the given command page. */
-    buildPanelCardFor(chatId, page) {
+    buildPanelCardFor(chatId, page, recentSessions) {
         const agent = this.liveAgent(chatId);
         const running = agent !== undefined && agent.status === 'running';
         const stopped = this.streaming.state(chatId)?.status === 'stopped';
@@ -1267,7 +1299,15 @@ export class Bridge {
                 return { ...command, buttonLabel: `${command.buttonLabel} · ${agentPreset}` };
             return command;
         });
-        return buildPanelCard(`${statusLine}\n${fullContextLine}`, running, commands, page);
+        const currentId = this.options.sessionMap.get(chatId);
+        let dashboard;
+        if (Array.isArray(recentSessions)) {
+            const current = recentSessions.find((row) => row.sessionId === currentId);
+            const recent = recentSessions.filter((row) => row.sessionId !== currentId).slice(0, 3);
+            if (current !== undefined || recent.length > 0)
+                dashboard = { ...(current !== undefined ? { current } : {}), recent };
+        }
+        return buildPanelCard(`${statusLine}\n${fullContextLine}`, running, commands, page, dashboard);
     }
     /** The plan-mode toggle button label for a chat's current state. */
     planModeButtonLabel(chatId) {
@@ -2444,6 +2484,8 @@ export class Bridge {
             case 'command':
             case 'resume-session':
             case 'session-select':
+            case 'session-switch':
+            case 'session-page':
             case 'sessions-archived-toggle':
             case 'session-scope':
             case 'session-find':

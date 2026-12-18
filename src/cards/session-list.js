@@ -15,6 +15,8 @@ import { actionValue, stripAngleBrackets } from './render.js';
 /** Max sessions in the dropdown picker (Feishu's real select_static option
  *  cap — botmux measured 58 options failing, so 50 is the safe bound). */
 export const SESSION_SELECT_MAX = 50;
+/** Sessions shown per list page; a page still fits safely in one select_static. */
+export const SESSION_PAGE_SIZE = 20;
 /**
  * Relative age label for a `createdAt` timestamp, or `''` when unknown.
  * @param createdAt - epoch milliseconds (0 or negative = unknown).
@@ -44,7 +46,7 @@ export function sessionTitleLine(row) {
         row.persisted ? t('sessions.badge.saved') : undefined,
     ].filter((badge) => badge !== undefined);
     const parts = [`**${stripAngleBrackets(title)}**`];
-    const age = ageLabel(row.createdAt);
+    const age = ageLabel(row.lastActivityAt ?? row.createdAt);
     if (age !== '')
         parts.push(age);
     if (badges.length > 0)
@@ -159,35 +161,62 @@ export function buildSessionsCard(sessions, archived = false, query, options = {
             elements,
         };
     }
-    // A dropdown picks the session to inspect/edit (mobile-friendly: no long
-    // list, no pagination — user requirement). Selecting opens the detail view.
-    const selectSessions = filtered.slice(0, SESSION_SELECT_MAX);
+    const pageCount = Math.max(1, Math.ceil(filtered.length / SESSION_PAGE_SIZE));
+    const requestedPage = Number.isInteger(options.page) ? options.page : 0;
+    const pageIndex = Math.min(Math.max(requestedPage, 0), pageCount - 1);
+    const pageSessions = filtered.slice(pageIndex * SESSION_PAGE_SIZE, (pageIndex + 1) * SESSION_PAGE_SIZE);
+    const optionFor = (row) => ({
+        text: {
+            tag: 'plain_text',
+            content: `${stripAngleBrackets(row.title === undefined || row.title.trim() === '' ? t('common.untitled') : row.title.trim())}${row.current ? ` ${t('sessions.badge.currentMark')}` : ''}${row.live ? ` ${t('sessions.badge.liveMark')}` : ''} · ${row.sessionId}`,
+        },
+        value: row.sessionId,
+    });
+    // A dropdown opens the session detail sub-view (rename / archive / export).
     elements.push({
         tag: 'action',
         actions: [
             {
                 tag: 'select_static',
                 placeholder: { tag: 'plain_text', content: t('sessions.list.placeholder') },
-                options: selectSessions.map((row) => ({
-                    text: {
-                        tag: 'plain_text',
-                        content: `${stripAngleBrackets(row.title === undefined || row.title.trim() === '' ? t('common.untitled') : row.title.trim())}${row.current ? ` ${t('sessions.badge.currentMark')}` : ''}${row.live ? ` ${t('sessions.badge.liveMark')}` : ''} · ${row.sessionId}`,
-                    },
-                    value: row.sessionId,
-                })),
+                options: pageSessions.map(optionFor),
                 value: actionValue({ kind: 'session-select' }),
             },
         ],
     });
-    if (filtered.length > SESSION_SELECT_MAX) {
+    // One-tap switch: choosing here rebinds the chat immediately, without the
+    // detail stop. Sessions outside this page are reached with the page arrows.
+    elements.push({
+        tag: 'action',
+        actions: [
+            {
+                tag: 'select_static',
+                placeholder: { tag: 'plain_text', content: t('sessions.list.switchPlaceholder') },
+                options: pageSessions.map(optionFor),
+                value: actionValue({ kind: 'session-switch' }),
+            },
+        ],
+    });
+    if (pageCount > 1) {
+        const nav = [];
+        if (pageIndex > 0) {
+            nav.push({
+                tag: 'button',
+                text: { tag: 'plain_text', content: t('card.page.prev') },
+                value: actionValue({ kind: 'session-page', page: pageIndex - 1 }),
+            });
+        }
+        if (pageIndex < pageCount - 1) {
+            nav.push({
+                tag: 'button',
+                text: { tag: 'plain_text', content: t('card.page.next') },
+                value: actionValue({ kind: 'session-page', page: pageIndex + 1 }),
+            });
+        }
+        elements.push({ tag: 'action', actions: nav });
         elements.push({
             tag: 'note',
-            elements: [
-                {
-                    tag: 'plain_text',
-                    content: t('sessions.list.moreFiltered', { count: filtered.length - SESSION_SELECT_MAX }),
-                },
-            ],
+            elements: [{ tag: 'plain_text', content: t('sessions.list.page', { current: pageIndex + 1, total: pageCount, count: filtered.length }) }],
         });
     }
     return {
@@ -213,6 +242,9 @@ export function buildSessionDetailCard(view, canMutate, canFork = false) {
         view.createdAt > 0
             ? t('sessions.detail.created', { age: ageLabel(view.createdAt) })
             : t('sessions.detail.createdNone'),
+        view.lastActivityAt !== undefined && view.lastActivityAt > 0
+            ? t('sessions.detail.lastActivity', { age: ageLabel(view.lastActivityAt) })
+            : t('sessions.detail.lastActivityNone'),
         t('sessions.detail.messages', { count: view.messageCount }),
         ...(view.lastSummary !== undefined && view.lastSummary !== ''
             ? ['', t('sessions.detail.lastAnswer'), view.lastSummary.slice(0, 200)]

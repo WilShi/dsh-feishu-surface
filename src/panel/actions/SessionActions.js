@@ -78,7 +78,7 @@ export class SessionArchiveAction extends PanelAction {
         }
     }
     async finish(ctx, action) {
-        await ctx.replacePanel(action.chatId, { kind: 'sessions', archived: false });
+        await ctx.replacePanel(action.chatId, { kind: 'sessions', archived: false, page: 0 });
     }
 }
 /** `session-export` — export the session log as a file; stay on the detail. */
@@ -121,8 +121,28 @@ export class SessionForkAction extends PanelAction {
         await ctx.popToMenu(action.chatId);
     }
 }
+/** `session-switch` — quick-switch from the session list without the detail step. */
+export class SessionSwitchAction extends PanelAction {
+    kind = 'session-switch';
+    allowedWhileWorking = false;
+    busyTitle() {
+        return t('sessions.detail.title');
+    }
+    async work(ctx, action) {
+        const sessionId = action.option ?? action.value.sessionId;
+        if (sessionId === undefined || sessionId === '')
+            return;
+        if (!(await ctx.canAccessSession(action.chatId, sessionId)))
+            return { kind: 'error', text: t('resume.error.sessionUnavailable') };
+        return ctx.resumeSession(action.chatId, sessionId, action.value.cwd);
+    }
+    async finish(ctx, action) {
+        await ctx.popToMenu(action.chatId);
+    }
+}
 /** All session-operation actions. */
 export const SESSION_ACTIONS = [
+    new SessionSwitchAction(),
     new ResumeSessionAction(),
     new SessionArchiveAction(),
     new SessionExportAction(),

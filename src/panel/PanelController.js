@@ -145,6 +145,51 @@ export class PanelController {
         this.panelMessageIds.delete(chatId);
         this.panelMessageRoots.delete(chatId);
     }
+    /** Snapshot the retained view stacks for durable restore after a host restart. */
+    snapshotState() {
+        return {
+            latest: [...this.panelMessageIds],
+            roots: [...this.panelMessageRoots],
+            views: [...this.panelViews].map(([chatId, cards]) => [chatId, [...cards]]),
+        };
+    }
+    /** Restore stacks and latest-card pointers from the persisted surface state. */
+    restoreState(state) {
+        if (state === null || typeof state !== 'object')
+            return;
+        const validView = (view) => view !== null && typeof view === 'object' && typeof view.kind === 'string';
+        if (Array.isArray(state.views)) {
+            for (const entry of state.views) {
+                if (!Array.isArray(entry) || entry.length < 2)
+                    continue;
+                const [chatId, cards] = entry;
+                if (typeof chatId !== 'string' || !Array.isArray(cards))
+                    continue;
+                for (const pair of cards) {
+                    if (!Array.isArray(pair) || pair.length < 2 || typeof pair[0] !== 'string' || !Array.isArray(pair[1]))
+                        continue;
+                    const views = pair[1].filter(validView);
+                    if (views.length === 0)
+                        continue;
+                    const stack = this.stackFor(chatId, pair[0]);
+                    stack.length = 0;
+                    stack.push(...views);
+                }
+            }
+        }
+        if (Array.isArray(state.latest)) {
+            for (const pair of state.latest) {
+                if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string')
+                    this.panelMessageIds.set(pair[0], pair[1]);
+            }
+        }
+        if (Array.isArray(state.roots)) {
+            for (const pair of state.roots) {
+                if (Array.isArray(pair) && typeof pair[0] === 'string' && validView(pair[1]))
+                    this.panelMessageRoots.set(pair[0], pair[1]);
+            }
+        }
+    }
     /** Release every retained panel stack when the plugin is disposed. */
     dispose() {
         this.panelViews.clear();
@@ -217,7 +262,7 @@ export class PanelController {
             stack[0] = view;
             // Async seeds (sessions/pickers) update the Loading placeholder with the
             // real view; sync seeds were already rendered as the initial card.
-            if (!isMenu && this.host.isAsyncView(view)) {
+            if (this.host.isAsyncView(view)) {
                 let card;
                 try {
                     card = await this.host.renderPanelView(chatId, view);

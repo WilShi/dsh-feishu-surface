@@ -18,6 +18,31 @@
  */
 import MarkdownIt from 'markdown-it';
 const md = new MarkdownIt({ html: false, linkify: false, breaks: false });
+/** Bounded LRU for identical card bodies (streaming snapshots often repeat). */
+const markdownCache = new Map();
+const MARKDOWN_CACHE_LIMIT = 32;
+/**
+ * Cached markdown → Feishu element conversion.
+ * @param input - markdown source.
+ * @returns cached element arrays (copy; callers must not mutate the originals).
+ */
+export function markdownToElements(input) {
+    const cached = markdownCache.get(input);
+    if (cached !== undefined) {
+        markdownCache.delete(input);
+        markdownCache.set(input, cached);
+        return cached.slice();
+    }
+    const result = markdownToElementsUncached(input);
+    markdownCache.set(input, result);
+    while (markdownCache.size > MARKDOWN_CACHE_LIMIT) {
+        const oldest = markdownCache.keys().next().value;
+        if (oldest === undefined)
+            break;
+        markdownCache.delete(oldest);
+    }
+    return result.slice();
+}
 /** Build a Feishu native `table` element from a GFM table token slice
  *  (botmux `buildTableFromTokens`): the header row defines columns, body
  *  rows map column names to cell text (lark_md cells so inline code/bold
@@ -138,7 +163,7 @@ function sliceLines(lines, map) {
  *  'card table number over limit'). Beyond this, tables degrade to fenced
  *  code blocks so content is preserved and the patch does not fail. */
 export const MAX_CARD_TABLES = 5;
-export function markdownToElements(input) {
+function markdownToElementsUncached(input) {
     if (input === '')
         return [];
     const tokens = md.parse(input, {});

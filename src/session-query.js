@@ -17,6 +17,35 @@ export const SESSION_TITLE_TTL_MS = 60_000;
 /** Upper bound on cached title entries (a long-lived bot sees many sessions). */
 const SESSION_TITLE_CACHE_LIMIT = 4096;
 
+/** Hard cap for one service read; aborts through the signal the 0.3 query accepts. */
+export const SESSION_QUERY_TIMEOUT_MS = 10_000;
+/**
+ * Run one query service call with a real AbortSignal and a hard timeout.
+ * @param run - receives the AbortSignal.
+ * @param ms - timeout in milliseconds; 0 disables the timeout.
+ * @param label - text used in the timeout error.
+ */
+async function withQueryTimeout(run, ms, label) {
+    if (!(ms > 0))
+        return run(undefined);
+    const controller = new AbortController();
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+            controller.abort();
+            const error = new Error(`${label} timed out after ${ms}ms`);
+            error.name = 'TimeoutError';
+            reject(error);
+        }, ms);
+    });
+    try {
+        return await Promise.race([run(controller.signal), timeout]);
+    }
+    finally {
+        clearTimeout(timer);
+    }
+}
+
 /** Per-context cache state. WeakMap so a disposed context can be collected. */
 const sessionCaches = new WeakMap();
 
@@ -80,24 +109,35 @@ export function clearSessionQueryCache(ctx) {
  * @param record - the SessionRecord whose header is the identity witness.
  * @returns `{ known: true, title }` on a projection hit, otherwise `undefined`.
  */
-function readProjectedTitle(ctx, record) {
+function readProjectedMeta(ctx, record) {
     const projections = ctx.get('sessionProjections');
     if (projections === undefined || typeof projections.getProjectionsFromCache !== 'function')
         return undefined;
     try {
-        const snapshot = projections.getProjectionsFromCache(record.header, ['title']);
-        if (snapshot === undefined || snapshot.values === undefined ||
-            !Object.prototype.hasOwnProperty.call(snapshot.values, 'title'))
+        const snapshot = projections.getProjectionsFromCache(record.header, ['title', 'sessionListMetadata']);
+        if (snapshot === undefined || snapshot.values === undefined)
             return undefined;
-        const value = snapshot.values.title;
-        return { known: true, title: typeof value === 'string' ? value : undefined };
+        const values = snapshot.values;
+        const hasTitle = Object.prototype.hasOwnProperty.call(values, 'title');
+        const value = values.title;
+        const meta = values.sessionListMetadata;
+        const lastPromptAt = typeof meta?.lastPromptAt === 'number' && meta.lastPromptAt > 0
+            ? meta.lastPromptAt
+            : undefined;
+        if (!hasTitle && lastPromptAt === undefined)
+            return undefined;
+        return {
+            known: hasTitle,
+            title: hasTitle && typeof value === 'string' ? value : undefined,
+            ...(lastPromptAt !== undefined ? { lastActivityAt: lastPromptAt } : {}),
+        };
     }
     catch {
         return undefined;
     }
 }
 
-async function listRawRecords(ctx, state) {
+async function listRawRecords(ctx, state, timeoutMs) {
     const sessionQuery = ctx.get('sessionQuery');
     if (sessionQuery === undefined)
         return undefined;
@@ -108,7 +148,7 @@ async function listRawRecords(ctx, state) {
         return state.recordsInflight;
     state.recordsInflight = (async () => {
         try {
-            const records = await sessionQuery.listSessions();
+            const records = await withQueryTimeout((signal) => sessionQuery.listSessions(signal), timeoutMs, 'session list');
             state.records = records;
             state.recordsAt = Date.now();
             return records;
@@ -133,7 +173,8 @@ export async function listSessions(ctx, options = {}) {
         return undefined;
     }
     const state = cacheFor(ctx);
-    const records = await listRawRecords(ctx, state);
+    const timeoutMs = options.timeoutMs ?? SESSION_QUERY_TIMEOUT_MS;
+    const records = await listRawRecords(ctx, state, timeoutMs);
     if (records === undefined)
         return undefined;
     const rows = records.map((record) => ({
@@ -141,6 +182,7 @@ export async function listSessions(ctx, options = {}) {
         title: undefined,
         cwd: record.header.cwd,
         createdAt: record.header.createdAt,
+        lastActivityAt: record.header.createdAt,
         live: record.live,
         persisted: record.persisted,
     }));
@@ -156,15 +198,17 @@ export async function listSessions(ctx, options = {}) {
     const titles = new Map();
     const unresolved = [];
     for (const row of scoped) {
+        const record = byId.get(row.sessionId);
+        const projected = record === undefined ? undefined : readProjectedMeta(ctx, record);
+        if (projected?.lastActivityAt !== undefined)
+            row.lastActivityAt = projected.lastActivityAt;
         const cached = state.titles.get(row.sessionId);
         if (cached !== undefined && now - cached.at < SESSION_TITLE_TTL_MS) {
             if (cached.title !== undefined)
                 titles.set(row.sessionId, cached.title);
             continue;
         }
-        const record = byId.get(row.sessionId);
-        const projected = record === undefined ? undefined : readProjectedTitle(ctx, record);
-        if (projected !== undefined) {
+        if (projected?.known === true) {
             if (projected.title !== undefined)
                 titles.set(row.sessionId, projected.title);
             rememberTitle(state.titles, row.sessionId, projected.title);
@@ -183,7 +227,7 @@ export async function listSessions(ctx, options = {}) {
         state.titleInflight = (async () => {
             let observations = [];
             try {
-                observations = await sessionQuery.readTitleSnapshots(unresolved);
+                observations = await withQueryTimeout((signal) => sessionQuery.readTitleSnapshots(unresolved, signal), timeoutMs, 'session title lookup');
             }
             catch (error) {
                 ctx.logger.warn(`[feishu] session title lookup failed: ${String(error)}`);
@@ -213,5 +257,13 @@ export async function listSessions(ctx, options = {}) {
             state.titleInflight = null;
         }
     }
-    return scoped.map((row) => ({ ...row, title: titles.get(row.sessionId) }));
+    let result = scoped.map((row) => ({ ...row, title: titles.get(row.sessionId) }));
+    const query = typeof options.query === 'string' ? options.query.trim().toLowerCase() : '';
+    if (query !== '') {
+        result = result.filter((row) => row.sessionId.toLowerCase().includes(query) ||
+            (row.title ?? '').toLowerCase().includes(query) ||
+            (row.cwd ?? '').toLowerCase().includes(query));
+    }
+    result.sort((left, right) => (right.lastActivityAt ?? right.createdAt ?? 0) - (left.lastActivityAt ?? left.createdAt ?? 0));
+    return result;
 }

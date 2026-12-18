@@ -56,7 +56,7 @@ export class CommandAction extends PanelAction {
             await ctx.pushPanel(action.chatId, { kind: 'input', command: route.command });
         }
         else if (route.view === 'sessions') {
-            await ctx.pushPanel(action.chatId, { kind: 'sessions', archived: false });
+            await ctx.pushPanel(action.chatId, { kind: 'sessions', archived: false, page: 0 });
         }
         else if (route.view === 'picker') {
             await ctx.pushPanel(action.chatId, { kind: 'picker', picker: route.picker, page: 0 });
@@ -122,6 +122,7 @@ export class PanelInputSubmitAction extends PanelAction {
         await ctx.replacePanel(action.chatId, {
             kind: 'sessions',
             archived,
+            page: 0,
             ...(scope !== undefined ? { scope } : {}),
             query: rawInput.trim(),
         });

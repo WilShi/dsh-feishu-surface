@@ -16,6 +16,11 @@ import { isImagePath, sendFileFromPath } from '../outbound.js';
 import { resolveWorkspaceFile } from '../workspace-path.js';
 import { assistantText, buildCard, buildRowDetailsCard, } from './render.js';
 import { toolRowSummary } from './tool-summary.js';
+/** Keep state bounded on a runaway stream; buildCard truncates to 45k chars for the card anyway. */
+export const MAX_STREAM_CONTENT_CHARS = 200_000;
+export function capStreamContent(text, max = MAX_STREAM_CONTENT_CHARS) {
+    return text.length <= max ? text : '…' + text.slice(text.length - max + 1);
+}
 /** Narrow a session event to the compaction lifecycle (plugin-merged keys). */
 function isCompactionLifecycleEvent(event) {
     const type = event.type;
@@ -493,7 +498,7 @@ export class StreamingCardController {
         if (chunk === undefined)
             return;
         if (chunk.type === 'text-delta') {
-            state.content += chunk.text ?? '';
+            state.content = capStreamContent(state.content + (chunk.text ?? ''));
             this.syncCard(chatId);
         }
         else if (chunk.type === 'reasoning-delta') {
@@ -713,7 +718,7 @@ export class StreamingCardController {
             }
             case 'assistant/message': {
                 settleOpenThink(state);
-                state.content = assistantText(event.data.message.content);
+                state.content = capStreamContent(assistantText(event.data.message.content));
                 const stats = this.sessionStatsFor(chatId);
                 stats.stepCount += 1;
                 accumulateTokenUsage(stats, event.data.usage);
@@ -816,7 +821,7 @@ export class StreamingCardController {
             case 'compaction/summary': {
                 const state = this.cardStates.get(chatId);
                 if (state !== undefined && state.status === 'working') {
-                    state.content = typeof event.data.summary === 'string' ? event.data.summary : '';
+                    state.content = capStreamContent(typeof event.data.summary === 'string' ? event.data.summary : '');
                     this.syncCard(chatId);
                 }
                 break;

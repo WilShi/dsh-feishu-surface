@@ -937,6 +937,10 @@ function categoryLabel(category) {
         return t('panel.category.session');
     if (category === 'chat')
         return t('panel.category.chat');
+    if (category === 'config')
+        return t('panel.category.config');
+    if (category === 'diagnostics')
+        return t('panel.category.diagnostics');
     if (category === 'system')
         return t('panel.category.system');
     const name = category === '' ? category : `${category.charAt(0).toUpperCase()}${category.slice(1)}`;
@@ -955,7 +959,7 @@ function categoryLabel(category) {
  * @param page - zero-based palette page.
  * @returns Feishu interactive card JSON (v1 layout).
  */
-export function buildPanelCard(statusLine, running, commands = [], page = 0) {
+export function buildPanelCard(statusLine, running, commands = [], page = 0, dashboard) {
     const core = [];
     if (running) {
         core.push({
@@ -978,11 +982,32 @@ export function buildPanelCard(statusLine, running, commands = [], page = 0) {
         text: { tag: 'plain_text', content: t('card.panel.refresh') },
         value: actionValue({ kind: 'panel-refresh' }),
     });
-    const elements = [
-        { tag: 'markdown', content: statusLine },
-        { tag: 'hr' },
-        { tag: 'action', actions: core },
-    ];
+    const elements = [{ tag: 'markdown', content: statusLine }];
+    // Dashboard header (menu root): current session plus up to three recent
+    // one-tap switches. The data is loaded by MenuViewState.
+    if (dashboard?.current !== undefined) {
+        const title = truncateHead((dashboard.current.title ?? '').trim() || t('common.untitled'), 80);
+        elements.push({
+            tag: 'markdown',
+            content: '**' + t('panel.dashboard.current') + '**\n**' + stripAngleBrackets(title) + '** · `' + dashboard.current.sessionId + '`',
+        });
+    }
+    if (Array.isArray(dashboard?.recent) && dashboard.recent.length > 0) {
+        elements.push({ tag: 'markdown', content: '**' + t('panel.dashboard.recent') + '**' });
+        elements.push({
+            tag: 'action',
+            actions: dashboard.recent.slice(0, 3).map((row) => ({
+                tag: 'button',
+                text: { tag: 'plain_text', content: truncateHead((row.title ?? '').trim() || t('common.untitled'), 40) },
+                value: actionValue({
+                    kind: 'session-switch',
+                    sessionId: row.sessionId,
+                    ...(row.cwd !== undefined ? { cwd: row.cwd } : {}),
+                }),
+            })),
+        });
+    }
+    elements.push({ tag: 'hr' }, { tag: 'action', actions: core });
     if (commands.length > 0) {
         const pages = panelPages(commands);
         const total = pages.length;

@@ -117,3 +117,43 @@ test('loadSessions degrades to bound sessions when the query throws', async () =
     assert.equal(rows[0].sessionId, 's1');
     assert.equal(rows[0].current, true);
 });
+
+
+test('projection lastPromptAt drives lastActivityAt and sorted order', async () => {
+    const records = [makeRecord('old', { createdAt: 1000 }), makeRecord('new', { createdAt: 2000 })];
+    const projections = { getProjectionsFromCache(header) {
+        return { values: { title: header.id, sessionListMetadata: { blank: false, lastPromptAt: header.id === 'old' ? 9000 : 3000 } } };
+    } };
+    const h = makeCtx(records, { projections });
+    const rows = await listSessions(h.ctx);
+    assert.deepEqual(rows.map((r) => r.sessionId), ['old', 'new']);
+    assert.deepEqual(rows.map((r) => r.lastActivityAt), [9000, 3000]);
+    assert.equal(h.calls.titles, 0);
+});
+
+test('query filters by session id, title and cwd after title resolution', async () => {
+    const records = [makeRecord('a', { cwd: '/alpha' }), makeRecord('b', { cwd: '/beta' })];
+    const h = makeCtx(records, { titles: { a: 'Alpha chat', b: 'Beta chat' } });
+    const byTitle = await listSessions(h.ctx, { query: 'alpha' });
+    assert.deepEqual(byTitle.map((r) => r.sessionId), ['a']);
+    const byCwd = await listSessions(h.ctx, { query: '/beta' });
+    assert.deepEqual(byCwd.map((r) => r.sessionId), ['b']);
+    const byId = await listSessions(h.ctx, { query: 'b' });
+    assert.deepEqual(byId.map((r) => r.sessionId), ['b']);
+});
+
+test('a hung query aborts via the timeout signal and the next call can retry', async () => {
+    const h = makeCtx([makeRecord('a')], { titles: { a: 'Alpha' } });
+    const query = h.ctx.get('sessionQuery');
+    const original = query.listSessions;
+    let sawSignal = false;
+    query.listSessions = (signal) => {
+        sawSignal = signal !== undefined;
+        return new Promise(() => {});
+    };
+    await assert.rejects(listSessions(h.ctx, { timeoutMs: 20 }), /timed out/);
+    assert.equal(sawSignal, true);
+    query.listSessions = original;
+    const rows = await listSessions(h.ctx, { timeoutMs: 5000 });
+    assert.equal(rows[0].title, 'Alpha');
+});
