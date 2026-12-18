@@ -973,6 +973,10 @@ export function buildPanelCard(statusLine, running, commands = [], page = 0) {
         tag: 'button',
         text: { tag: 'plain_text', content: t('card.panel.copyLast') },
         value: actionValue({ kind: 'copy' }),
+    }, {
+        tag: 'button',
+        text: { tag: 'plain_text', content: t('card.panel.refresh') },
+        value: actionValue({ kind: 'panel-refresh' }),
     });
     const elements = [
         { tag: 'markdown', content: statusLine },

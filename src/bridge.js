@@ -35,7 +35,7 @@ import { cardActionDeniedBy } from './interaction-routing.js';
 import { listRegisteredWorkspaces, listWorkspaceDirectories } from './workspaces.js';
 export { isPanelInputCommand, PANEL_CONFIRM_SPEC, PANEL_INPUT_SPEC, panelConfirmCopy, panelInputCopy, } from './panel/types.js';
 import { turnTitle } from './cards/StreamingCardController.js';
-import { t } from './i18n/index.js';
+import { permissionPresetLabel, t } from './i18n/index.js';
 export { turnTitle } from './cards/StreamingCardController.js';
 /** Sniff a file extension (no dot) from leading bytes, for inbound files —
  *  Feishu file events carry no original name, so the surface derives a
@@ -155,6 +155,8 @@ export class Bridge {
     panelActions = buildPanelActionRegistry();
     /** Panel view states (Strategy registry; async-ness declared per view). */
     panelViews = buildPanelViewRegistry();
+    /** Pending coalesced panel auto-refresh timers, per chat. */
+    panelRefreshTimers = new Map();
     /** Approval/question card flows (one resolve path per pending interaction). */
     interactions;
     /** Last user whose accepted message started a turn, per chat (proactive
@@ -395,6 +397,11 @@ export class Bridge {
                 this.options.transport.releaseChatState(chatId);
             else
                 this.options.transport.setReplyTarget?.(chatId, undefined);
+            const refreshTimer = this.panelRefreshTimers.get(chatId);
+            if (refreshTimer !== undefined) {
+                clearTimeout(refreshTimer);
+                this.panelRefreshTimers.delete(chatId);
+            }
             this.panel?.evictChat(chatId);
             this.streaming?.evictChat(chatId);
         }
@@ -586,6 +593,9 @@ export class Bridge {
         if (this.disposed)
             return;
         this.disposed = true;
+        for (const timer of this.panelRefreshTimers.values())
+            clearTimeout(timer);
+        this.panelRefreshTimers.clear();
         this.disposeEvents();
         this.disposeStream();
         this.interactions.dispose();
@@ -650,6 +660,7 @@ export class Bridge {
         if (slash !== undefined) {
             this.options.logger.debug(`message ${message.messageId} -> slash command /${slash.name} (chat ${message.chatId})`);
             await this.handleCommand(message, slash);
+            this.schedulePanelRefresh(message.chatId);
             return;
         }
         // Inbound-wait-instruction: a bare attachment message (no text) is
@@ -946,34 +957,20 @@ export class Bridge {
             currentCwd: this.options.sessionMap.cwdFor(chatId),
         };
         let rows;
-        if (this.options.listSessions === undefined) {
-            this.options.logger.warn('[feishu] listSessions unavailable; /sessions degraded to bound sessions');
-            const current = this.options.sessionMap.get(chatId);
-            const seen = new Set();
-            const bound = [];
-            for (const chat of this.options.sessionMap.chats()) {
-                const sessionId = this.options.sessionMap.get(chat);
-                if (sessionId === undefined || seen.has(sessionId))
-                    continue;
-                seen.add(sessionId);
-                bound.push({
-                    sessionId,
-                    title: chat === chatId
-                        ? t('sessions.degraded.thisChat')
-                        : t('sessions.degraded.chat', { chat }),
-                    cwd: this.options.sessionMap.cwdFor(chat),
-                    createdAt: 0,
-                    live: this.options.agentStore.get(sessionId) !== undefined,
-                    persisted: false,
-                    current: sessionId === current,
-                });
+        let listed;
+        if (this.options.listSessions !== undefined) {
+            try {
+                listed = await this.options.listSessions({ scope: effectiveScope, ...scopeOptions });
             }
-            rows = bound;
+            catch (error) {
+                this.options.logger.warn(`[feishu] session list query failed; falling back to bound sessions: ${String(error)}`);
+            }
+        }
+        if (listed === undefined) {
+            this.options.logger.warn('[feishu] listSessions unavailable; /sessions degraded to bound sessions');
+            rows = this.boundSessionRows(chatId);
         }
         else {
-            const listed = await this.options.listSessions({ scope: effectiveScope, ...scopeOptions });
-            if (listed === undefined)
-                return undefined;
             const current = this.options.sessionMap.get(chatId);
             rows = listed.map((row) => ({
                 ...row,
@@ -985,6 +982,30 @@ export class Bridge {
         // session is active.
         const archivedIds = await this.loadArchivedSessionIds();
         return filterArchivedSessionRows(rows, archivedIds, archived);
+    }
+    /** Fallback rows derived only from chat->session bindings (query unavailable/failed). */
+    boundSessionRows(chatId) {
+        const current = this.options.sessionMap.get(chatId);
+        const seen = new Set();
+        const bound = [];
+        for (const chat of this.options.sessionMap.chats()) {
+            const sessionId = this.options.sessionMap.get(chat);
+            if (sessionId === undefined || seen.has(sessionId))
+                continue;
+            seen.add(sessionId);
+            bound.push({
+                sessionId,
+                title: chat === chatId
+                    ? t('sessions.degraded.thisChat')
+                    : t('sessions.degraded.chat', { chat }),
+                cwd: this.options.sessionMap.cwdFor(chat),
+                createdAt: 0,
+                live: this.options.agentStore.get(sessionId) !== undefined,
+                persisted: false,
+                current: sessionId === current,
+            });
+        }
+        return bound;
     }
     /** The host's archived session id set, or empty when the seam is absent. */
     async loadArchivedSessionIds() {
@@ -1127,6 +1148,33 @@ export class Bridge {
     panelViewFor(chatId, messageId) {
         return this.panel.panelViewFor(chatId, messageId);
     }
+    /**
+     * Coalesce one best-effort re-render of the chat's newest panel card after
+     * async state changes (turn transitions, slash commands). A panel card is a
+     * snapshot; without this it keeps showing a stale running/session status.
+     */
+    schedulePanelRefresh(chatId, delayMs = 300) {
+        if (this.disposed || this.panel.latestPanelCardId(chatId) === undefined)
+            return;
+        if (this.panelRefreshTimers.has(chatId))
+            return;
+        const timer = setTimeout(() => {
+            this.panelRefreshTimers.delete(chatId);
+            if (this.disposed)
+                return;
+            const messageId = this.panel.latestPanelCardId(chatId);
+            if (messageId === undefined)
+                return;
+            void this.enqueueChat(chatId, async () => {
+                if (this.disposed)
+                    return;
+                await this.panel.showPanel(chatId, messageId);
+            }).catch((error) => {
+                this.options.logger.warn(`panel auto refresh failed: ${String(error)}`);
+            });
+        }, delayMs);
+        this.panelRefreshTimers.set(chatId, timer);
+    }
     /** Construct the panel card for a chat at the given command page. */
     buildPanelCardFor(chatId, page) {
         const agent = this.liveAgent(chatId);
@@ -1151,12 +1199,75 @@ export class Bridge {
             : sessionId === undefined
                 ? t('panel.context.noSession', { cwd })
                 : t('panel.context.session', { session: sessionId, cwd });
-        // Toggle commands show their CURRENT state on the button (plan mode is
-        // the one today — the label flips instead of staying static, user report).
-        const commands = this.panelCommands().map((command) => command.name === 'plan'
-            ? { ...command, buttonLabel: this.planModeButtonLabel(chatId) }
-            : command);
-        return buildPanelCard(`${statusLine}\n${contextLine}`, running, commands, page);
+        // Add the live state that the menu command buttons do not show. The
+        // panel is a snapshot, so every value comes from current services at
+        // render time (and a refresh re-renders it).
+        const model = this.currentModelSelection(chatId);
+        let permission;
+        const permissionService = this.permissionPresetsService();
+        if (permissionService !== undefined && agent?.session !== undefined) {
+            try {
+                const name = permissionService.current(agent.session);
+                if (name !== undefined) {
+                    const option = permissionService.optionOf(name);
+                    permission = permissionPresetLabel(option?.name ?? name);
+                }
+            }
+            catch {
+                // Detail is best-effort; the picker still reports its own errors.
+            }
+        }
+        const presetService = this.agentPresetsService();
+        let agentPreset;
+        if (agent !== undefined) {
+            try {
+                agentPreset = presetService?.composedPreset?.(agent.ctx);
+            }
+            catch {
+                // Same tolerance as currentAgentPreset().
+            }
+        }
+        agentPreset ??= this.options.sessionMap.agentPresetFor(chatId) ?? this.options.defaultAgentPreset ?? presetService?.defaultId;
+        const streamingState = this.streaming.state(chatId);
+        const stats = streamingState === undefined ? undefined : this.streaming.sessionStatsFor(chatId);
+        const contextPercent = stats?.contextWindow !== undefined &&
+            stats?.currentContextTokens !== undefined &&
+            stats.contextWindow > 0
+            ? Math.min(100, Math.round((stats.currentContextTokens / stats.contextWindow) * 100))
+            : undefined;
+        const queueCount = this.queued.get(chatId)?.length ?? 0;
+        const pendingCount = this.pendingInbound.get(chatId)?.length ?? 0;
+        const details = [];
+        if (model !== undefined)
+            details.push(t('panel.context.model', { model }));
+        if (permission !== undefined)
+            details.push(t('panel.context.permission', { permission }));
+        if (agentPreset !== undefined && agentPreset !== '')
+            details.push(t('panel.context.agentPreset', { preset: agentPreset }));
+        if (contextPercent !== undefined)
+            details.push(t('panel.context.contextUsage', { percent: contextPercent }));
+        if (queueCount > 0)
+            details.push(t('panel.context.queue', { count: queueCount }));
+        if (pendingCount > 0)
+            details.push(t('panel.context.pendingAttachments', { count: pendingCount }));
+        const fullContextLine = details.length === 0
+            ? contextLine
+            : `${contextLine}\n${details.join(' · ')}`;
+        // Toggle commands show their CURRENT state on the button (plan, model,
+        // permission, agent mode), not only a static verb.
+        const modelShort = model?.split('/').slice(-1)[0];
+        const commands = this.panelCommands().map((command) => {
+            if (command.name === 'plan')
+                return { ...command, buttonLabel: this.planModeButtonLabel(chatId) };
+            if (command.name === 'model' && modelShort !== undefined)
+                return { ...command, buttonLabel: `${command.buttonLabel} · ${modelShort}` };
+            if (command.name === 'permission' && permission !== undefined)
+                return { ...command, buttonLabel: `${command.buttonLabel} · ${permission}` };
+            if (command.name === 'mode' && agentPreset !== undefined && agentPreset !== '')
+                return { ...command, buttonLabel: `${command.buttonLabel} · ${agentPreset}` };
+            return command;
+        });
+        return buildPanelCard(`${statusLine}\n${fullContextLine}`, running, commands, page);
     }
     /** The plan-mode toggle button label for a chat's current state. */
     planModeButtonLabel(chatId) {
@@ -2266,6 +2377,8 @@ export class Bridge {
         if (chatId !== undefined && this.queueCards.has(chatId)) {
             await this.syncQueueAfterEvent(chatId, event);
         }
+        if (chatId !== undefined && (event.type === 'turn/start' || event.type === 'turn/end'))
+            this.schedulePanelRefresh(chatId);
     }
     /**
      * Route one card button callback. Buttons are the surface's command
@@ -2325,6 +2438,7 @@ export class Bridge {
             case 'panel':
             case 'panel-page':
             case 'panel-back':
+            case 'panel-refresh':
             case 'panel-input-submit':
             case 'panel-confirm':
             case 'command':

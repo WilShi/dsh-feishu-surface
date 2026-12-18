@@ -99,5 +99,8 @@
       "patch": "./cordis.patch.yml"
     }
   },
-  "author": "施文博 022296"
+  "author": "施文博 022296",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
 }

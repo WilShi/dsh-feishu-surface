@@ -234,7 +234,7 @@ export class PanelController {
         const stack = this.stackFor(chatId, messageId);
         const view = stack[stack.length - 1] ?? { kind: 'menu', page: 0 };
         if (this.host.isAsyncView(view)) {
-            await this.postPanelCard(chatId, messageId, this.loadingPanelCard(view));
+            await this.postPanelCard(chatId, messageId, this.loadingPanelCard(view, stack.length > 1));
         }
         let card;
         try {
@@ -278,9 +278,22 @@ export class PanelController {
         this.host.syncCard(chatId);
         return { messageId };
     }
-    /** The loading placeholder for an async panel view (Back only). */
-    loadingPanelCard(view) {
-        return buildPanelNoticeCard({ title: panelViewTitle(view), hint: t('panel.loading') });
+    /** The loading placeholder for an async panel view; Back when there is a parent. */
+    loadingPanelCard(view, canReturn = false) {
+        const card = buildPanelNoticeCard({ title: panelViewTitle(view), hint: t('panel.loading') });
+        if (canReturn) {
+            card.elements.push({
+                tag: 'action',
+                actions: [
+                    {
+                        tag: 'button',
+                        text: { tag: 'plain_text', content: t('panel.back') },
+                        value: actionValue({ kind: 'panel-back' }),
+                    },
+                ],
+            });
+        }
+        return card;
     }
     /**
      * THE single wrapper for async panel operations (rename, archive, export,

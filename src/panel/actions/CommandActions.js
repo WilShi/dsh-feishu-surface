@@ -25,6 +25,8 @@ function subViewFor(name) {
     if (name === 'repo' || name === 'model' || name === 'permission' || name === 'workspaces') {
         return { view: 'picker', picker: name === 'workspaces' ? 'workspace' : name };
     }
+    if (name === 'mode')
+        return { view: 'picker', picker: 'agent-preset' };
     if (name === 'clear' || name === 'compact')
         return { view: 'confirm', command: name };
     return undefined;

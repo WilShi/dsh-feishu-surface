@@ -283,11 +283,23 @@ export class AgentPresetPageAction extends PanelAction {
         await ctx.replacePanel(action.chatId, { kind: 'picker', picker: 'agent-preset', page });
     }
 }
+/** panel-refresh — re-render the current panel view from live state. */
+export class PanelRefreshAction extends PanelAction {
+    kind = 'panel-refresh';
+    allowedWhileWorking = true;
+    isTransition() {
+        return true;
+    }
+    async transition(ctx, action) {
+        await ctx.replacePanel(action.chatId, ctx.panelViewFor(action.chatId));
+    }
+}
 /** All navigator actions (registered together). */
 export const NAVIGATOR_ACTIONS = [
     new PanelHomeAction(),
     new PanelPageAction(),
     new PanelBackAction(),
+    new PanelRefreshAction(),
     new SessionSelectAction(),
     new SessionsArchivedToggleAction(),
     new SessionFindAction(),

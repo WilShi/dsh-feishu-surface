@@ -7,12 +7,22 @@
  * exactly right for intermediate progress; the card is finalized in place
  * when the turn settles — no second bubble.
  *
- * Updates are throttled and coalesced: at most one patch in flight per card,
- * and the newest snapshot always wins, so a burst of chunks costs one patch.
+ * Updates are rate-limited and coalesced: at most one patch in flight per
+ * card, the newest snapshot always wins, and the next attempt waits until the
+ * throttle interval since the previous attempt (including time spent in the
+ * request). A failed patch keeps the newest snapshot and retries with
+ * exponential backoff instead of silently dropping the terminal state.
  *
  * @module @dsh-feishu/dsh-feishu/cards/streaming
  */
 import { buildCard } from './render.js';
+/** Default attempts after a failed patch before the snapshot is given up. */
+const DEFAULT_MAX_RETRIES = 4;
+/** Retry backoff never exceeds this. */
+const DEFAULT_MAX_RETRY_DELAY_MS = 5000;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
  * Manages one active streaming card per chat.
  */
@@ -24,6 +34,8 @@ export class StreamingCardManager {
      *  collapse toggle on a finished card). */
     lastMessageIds = new Map();
     throttleMs;
+    maxRetries;
+    maxRetryDelayMs;
     logger;
     /**
      * @param transport - the Feishu transport used to send and patch cards.
@@ -31,7 +43,9 @@ export class StreamingCardManager {
      */
     constructor(transport, options = {}) {
         this.transport = transport;
-        this.throttleMs = options.throttleMs ?? 400;
+        this.throttleMs = Math.max(0, options.throttleMs ?? 400);
+        this.maxRetries = Math.max(0, options.maxRetries ?? DEFAULT_MAX_RETRIES);
+        this.maxRetryDelayMs = Math.max(this.throttleMs, options.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS);
         this.logger = options.logger ?? { warn: () => { }, debug: () => { } };
     }
     /**
@@ -61,15 +75,20 @@ export class StreamingCardManager {
             chatId,
             messageId,
             pending: null,
-            timer: null,
             flushing: false,
+            flushPromise: null,
             closed: false,
+            /** Earliest instant the next updateCard attempt may start. */
+            nextAttemptAt: 0,
+            /** Consecutive failed attempts for the current snapshot. */
+            failures: 0,
+            /** Last successful serialized card JSON (dedupe identical patches). */
+            lastSent: undefined,
         });
     }
     /**
-     * Stage the next snapshot for a chat. Patches are throttled and coalesced:
-     * the latest snapshot wins and is flushed after `throttleMs`, or
-     * immediately after the in-flight patch settles.
+     * Stage the next snapshot for a chat. The newest snapshot wins; the
+     * manager applies its own throttle and single-flight scheduling.
      * @param chatId - the chat whose card to update.
      * @param snapshot - the new card content.
      */
@@ -80,16 +99,12 @@ export class StreamingCardManager {
             return;
         }
         card.pending = snapshot;
-        if (card.timer === null && !card.flushing) {
-            card.timer = setTimeout(() => {
-                card.timer = null;
-                void this.flush(card);
-            }, this.throttleMs);
-        }
+        if (!card.flushing)
+            void this.flush(card);
     }
     /**
-     * Mark the card terminal: flush any pending snapshot with the final
-     * status, then retire the active entry (no further patches).
+     * Mark the card terminal: apply the pending terminal snapshot, wait for an
+     * in-flight flush to finish, then retire the active entry.
      * @param chatId - the chat whose card to finalize.
      * @param status - terminal status (`done`, `error`, or `stopped`).
      */
@@ -98,15 +113,19 @@ export class StreamingCardManager {
         if (card === undefined || card.closed)
             return;
         card.closed = true;
-        if (card.timer !== null) {
-            clearTimeout(card.timer);
-            card.timer = null;
-        }
         this.logger.debug(`streaming finalize ${chatId}: card ${card.messageId} -> ${status}`);
         if (card.pending !== null) {
             card.pending = { ...card.pending, status };
-            await this.flush(card);
         }
+        // If a flush is already running, it will see the terminal pending
+        // snapshot and drain it before its promise settles. Awaiting the same
+        // promise gives finalize a real completion barrier (previously
+        // flush() returned immediately when flushing, letting active.delete
+        // race the final patch).
+        if (card.flushing && card.flushPromise !== null)
+            await card.flushPromise;
+        else if (card.pending !== null)
+            await this.flush(card);
         this.active.delete(chatId);
     }
     /** Discard the active card without further patching. */
@@ -115,37 +134,78 @@ export class StreamingCardManager {
         if (card === undefined)
             return;
         card.closed = true;
-        if (card.timer !== null)
-            clearTimeout(card.timer);
         this.active.delete(chatId);
     }
     /** Whether a chat currently has an active streaming card. */
     isActive(chatId) {
         return this.active.has(chatId);
     }
-    /** Flush pending patches until quiescent, coalescing in-flight updates.
-     *  A failed patch (e.g. a Feishu 400 like the table-over-limit error that
-     *  surfaces as '目标回调服务未在线') must not kill the stream: log it and
-     *  continue with the newest pending snapshot. */
+    /**
+     * Flush pending patches until quiescent, coalescing in-flight updates.
+     * Throttle is enforced per attempt: after one updateCard settles, the next
+     * attempt starts no earlier than throttleMs after the previous attempt
+     * STARTED (so a fast stream cannot turn into back-to-back patches).
+     * A failed patch keeps the latest snapshot and retries with backoff.
+     * @param card - the active card entry to drain.
+     */
     async flush(card) {
         if (card.flushing)
-            return;
+            return card.flushPromise;
         card.flushing = true;
-        try {
-            while (card.pending !== null) {
-                const snapshot = card.pending;
-                card.pending = null;
-                try {
-                    this.logger.debug(`streaming patch ${card.chatId}: card ${card.messageId} -> ${snapshot.status} (${snapshot.content.length} chars, ${snapshot.rows.length} rows)`);
-                    await this.transport.updateCard(card.messageId, buildCard(snapshot));
-                }
-                catch (error) {
-                    this.logger.warn(`streaming card patch failed (continuing): ${String(error)}`);
-                }
+        const run = this.drain(card)
+            .catch((error) => { this.logger.warn(`streaming card flush crashed (continuing): ${String(error)}`); })
+            .finally(() => {
+                card.flushing = false;
+                card.flushPromise = null;
+            });
+        card.flushPromise = run;
+        await run;
+    }
+    async drain(card) {
+        while (card.pending !== null) {
+            const waitMs = card.nextAttemptAt - Date.now();
+            if (waitMs > 0)
+                await sleep(waitMs);
+            if (card.pending === null)
+                break;
+            const snapshot = card.pending;
+            card.pending = null;
+            const payload = buildCard(snapshot);
+            const serialized = JSON.stringify(payload);
+            if (serialized === card.lastSent) {
+                card.nextAttemptAt = Date.now() + this.throttleMs;
+                continue;
             }
-        }
-        finally {
-            card.flushing = false;
+            const startedAt = Date.now();
+            try {
+                this.logger.debug(`streaming patch ${card.chatId}: card ${card.messageId} -> ${snapshot.status} (${snapshot.content.length} chars, ${snapshot.rows.length} rows)`);
+                await this.transport.updateCard(card.messageId, payload);
+                card.lastSent = serialized;
+                card.failures = 0;
+                card.nextAttemptAt = startedAt + this.throttleMs;
+            }
+            catch (error) {
+                card.failures += 1;
+                if (card.failures > this.maxRetries) {
+                    this.logger.warn(`streaming card patch failed after ${card.failures} attempts, giving up: ${String(error)}`);
+                    card.failures = 0;
+                    card.nextAttemptAt = 0;
+                    // A newer snapshot may have arrived while the failed call was
+                    // in flight; if so keep it, otherwise this snapshot is lost.
+                    if (card.pending === null)
+                        break;
+                    continue;
+                }
+                // Keep the failed snapshot only when no newer snapshot superseded it.
+                if (card.pending === null)
+                    card.pending = snapshot;
+                const delay = Math.min(
+                    this.maxRetryDelayMs,
+                    Math.max(this.throttleMs, 100) * 2 ** (card.failures - 1),
+                );
+                card.nextAttemptAt = Date.now() + delay;
+                this.logger.warn(`streaming card patch failed (retry ${card.failures}/${this.maxRetries} in ${delay}ms, continuing): ${String(error)}`);
+            }
         }
     }
 }
