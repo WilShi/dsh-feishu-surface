@@ -3,5 +3,5 @@
       name: '@deepseek-ai/dsh-feishu-surface'
       config:
         locale: zh-CN
-        sessionVisibility: workspace
+        sessionVisibility: all
 

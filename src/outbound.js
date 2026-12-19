@@ -17,6 +17,7 @@ import { open, readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { t } from './i18n/index.js';
 import { resolveWorkspaceFile } from './workspace-path.js';
+import { resolveFeishuChatId } from './outbound-message.js';
 /** Image containers recognized by `sniffExtension` (sent as image messages). */
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'gif', 'webp']);
 /** Feishu upload limits documented by the file/image endpoints. */
@@ -110,11 +111,12 @@ export function registerSendFileTool(ctx, host) {
     }
     return tools.register({
         name: 'send_file',
-        description: 'Send a file or image from the workspace to the chat. The path is relative to the ' +
+        description: 'Send a file or image from the workspace to a Feishu chat from ANY DSH session. The path is relative to the ' +
             'pinned working directory. The user receives the file as a native Feishu image/file ' +
             'message, preceded by your `description` (or `Sending <name>:` when none given). Use when ' +
             'the user asked for (or would benefit from) a concrete artifact — a plot, screenshot, ' +
-            'generated document, report, CSV, etc.',
+            'generated document, report, CSV, etc. When chatId is omitted it targets the session\'s mapped chat, ' +
+            'otherwise the most recently active Feishu chat.',
         parameters: {
             type: 'object',
             properties: {
@@ -126,6 +128,10 @@ export function registerSendFileTool(ctx, host) {
                     type: 'string',
                     description: 'A short, human, English explanation of what is being sent; it is shown verbatim ' +
                         'before the file (e.g. `greetings.py 模块示例文件:`). The intro line IS this text.',
+                },
+                chatId: {
+                    type: 'string',
+                    description: 'Optional Feishu chat id (oc_...) to target; omit for the bound/recent Feishu chat.',
                 },
             },
             required: ['path'],
@@ -162,9 +168,9 @@ export function registerSendFileTool(ctx, host) {
                 throw new Error('send_file: no working directory for this session');
             }
             const sessionId = exec.agent.session.id;
-            const chatId = chatForSession(host.sessionMap, sessionId);
-            if (chatId === undefined) {
-                throw new Error('send_file: no chat mapped for this session');
+            const chatId = resolveFeishuChatId(host, sessionId, args.chatId);
+            if (chatId === '') {
+                throw new Error('send_file: no chat mapped for this session and no recent Feishu chat — pass chatId or message the bot first');
             }
             let filePath;
             try {

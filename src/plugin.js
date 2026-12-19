@@ -529,6 +529,7 @@ export async function apply(ctx, config, deps = {}) {
         sessionMap,
         appId: credentials.appId,
         logger,
+        recentChatIds: () => [...bridge.chatActivity.keys()].reverse(),
     });
     if (disposeSendFile !== undefined) {
         ctx.effect(() => () => disposeSendFile());

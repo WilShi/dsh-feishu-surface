@@ -4,6 +4,27 @@
  * Without chatId it targets the session's bound chat (if any), then the most
  * recently active Feishu chat.
  */
+/**
+ * Resolve a target Feishu chat from any DSH session: an explicit id wins, then
+ * this session's mapped chat, then the most recently active chat, then any
+ * known chat. Shared by send_feishu_message and send_file.
+ */
+export function resolveFeishuChatId(host, sessionId, provided) {
+    const explicit = typeof provided === 'string' ? provided.trim() : '';
+    if (explicit !== '')
+        return explicit;
+    if (sessionId !== undefined) {
+        const mapped = host.sessionMap.chatFor(sessionId);
+        if (typeof mapped === 'string' && mapped !== '')
+            return mapped;
+    }
+    const recent = (host.recentChatIds?.() ?? []).find((id) => typeof id === 'string' && id !== '');
+    if (recent !== undefined)
+        return recent;
+    const chats = host.sessionMap.chats?.() ?? [];
+    return chats.length > 0 ? chats[chats.length - 1] : '';
+}
+
 export function registerFeishuMessageTool(ctx, host) {
     const tools = ctx.get('tools');
     if (tools === undefined) {
@@ -45,17 +66,8 @@ export function registerFeishuMessageTool(ctx, host) {
                 throw new Error('send_feishu_message: text is required');
             if (text.length > 20000)
                 throw new Error('send_feishu_message: text is too long (max 20000 characters)');
-            const provided = typeof args.chatId === 'string' ? args.chatId.trim() : '';
             const sessionId = exec?.agent?.session?.id;
-            let chatId = provided;
-            if (chatId === '' && sessionId !== undefined)
-                chatId = host.sessionMap.chatFor(sessionId) ?? '';
-            if (chatId === '')
-                chatId = (host.recentChatIds?.() ?? []).find((id) => typeof id === 'string' && id !== '') ?? '';
-            if (chatId === '') {
-                const chats = host.sessionMap.chats();
-                chatId = chats.length > 0 ? chats[chats.length - 1] : '';
-            }
+            const chatId = resolveFeishuChatId(host, sessionId, args.chatId);
             if (chatId === '')
                 throw new Error('send_feishu_message: no Feishu chat is known yet — message the bot once before using this tool');
             try {

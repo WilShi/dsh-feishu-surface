@@ -28,9 +28,9 @@ The Desktop Web composition mounts the surface in an unconfigured state. Open Se
 
 Desktop upgrades replace the retired `@dsh-feishu/dsh-feishu` row automatically. The startup migration keeps its complete config and comments, removes only the retired bundle from the enabled bundle list, retains the old dependency for rollback, and creates verified backups before either profile file changes.
 
-In Feishu, send `help` or `帮助` to open the localized action panel. The panel provides workspace creation and switching, Session search and switching, model and Agent preset selection, status, logs, and other supported operations. Ordinary text, images, files, rich posts, and video attachments enter the current DSH Session. DSH replies through one live card and a final notification message.
+In Feishu, send `help` or `帮助` to open the localized action panel. The panel provides workspace creation and switching, lists all DSH Sessions by default (filterable by workspace or current chat), supports search, switching, and paginated conversation history, plus model and Agent preset selection, status, logs, and other supported operations. Ordinary text, images, files, rich posts, and video attachments enter the current DSH Session. DSH replies through one live card and a final notification message.
 
-`/model` validates and applies the choice through the official Session controller before saving the deployment default. `/schedule` reads the official Host schedule service and displays one-time, interval, daily, weekly, and cron reminders with localized state. The scoped `send_file` tool sends a validated workspace file back to the bound Feishu chat.
+`/model` validates and applies the choice through the official Session controller before saving the deployment default. `/schedule` reads the official Host schedule service and displays one-time, interval, daily, weekly, and cron reminders with localized state. The `send_file` and `send_feishu_message` tools work from any DSH Session: with no `chatId` they use the Session-bound chat, else the most recently active Feishu chat; `chatId` can target a specific chat.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
@@ -46,7 +46,7 @@ The transport uses Feishu's long WebSocket connection. One durable map binds eac
 
 #### What the model sees
 
-Accepted Feishu text and native image or file references enter the same logged user message path as the Web client. The scoped `send_file` tool is visible only for a Session bound to a Feishu chat.
+Accepted Feishu text and native image or file references enter the same logged user message path as the Web client. Any DSH Session can use `send_file` and `send_feishu_message`; with no `chatId` they default to the most recently active Feishu chat.
 
 #### Token effect
 
@@ -62,7 +62,7 @@ Stable tool and prompt prefixes remain reusable while the active Agent preset an
 
 - Feishu credentials and Open Platform permissions are required for a real bot; keyless tests use the memory transport.
 - Feishu card and file limits still apply. Oversized trace output is summarized or exported as a file, and outbound files are rejected above the platform limit.
-- A chat is bound to one active Session at a time, while the Session browser can still search and resume other authorized Sessions.
+- A chat points to one current Session at a time, but can switch to any DSH Session (switching moves the current binding). The Session browser shows all Sessions by default.
 
 <a id="dev-note"></a>
 ### Dev Note

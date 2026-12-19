@@ -30,6 +30,7 @@ import { PanelController } from './panel/PanelController.js';
 import { buildPanelViewRegistry } from './panel/views/registry.js';
 import { scanMultipleProjects } from './projects.js';
 import { buildSessionExport } from './session-export.js';
+import { sessionHistoryMessages } from './session-history.js';
 import { effectiveSessionScope, filterArchivedSessionRows, filterSessionRowsByScope } from './session-visibility.js';
 import { cardActionDeniedBy } from './interaction-routing.js';
 import { listRegisteredWorkspaces, listWorkspaceDirectories } from './workspaces.js';
@@ -492,7 +493,7 @@ export class Bridge {
         return {
             buildMenuCard: (chatId, page, recentSessions) => this.buildPanelCardFor(chatId, page, recentSessions),
             loadSessions: (chatId, archived, scope, query) => this.loadSessions(chatId, archived, scope, query),
-            sessionVisibility: this.options.sessionVisibility ?? 'workspace',
+            sessionVisibility: this.options.sessionVisibility ?? 'all',
             sessionDetail: (chatId, sessionId) => this.sessionDetailView(chatId, sessionId),
             listProjects: (roots) => listProjects(roots),
             repoRoots: this.options.repoRoots ?? [],
@@ -545,7 +546,7 @@ export class Bridge {
                 defaultCwd: this.options.defaultCwd,
                 requireWorkingDir: this.options.requireWorkingDir,
                 repoRoots: this.options.repoRoots,
-                sessionVisibility: this.options.sessionVisibility ?? 'workspace',
+                sessionVisibility: this.options.sessionVisibility ?? 'all',
                 sessionTitle: this.sessionTitleService(),
                 forkSession: this.options.forkSession,
                 getWorkspaceRegistry: this.options.getWorkspaceRegistry,
@@ -807,7 +808,7 @@ export class Bridge {
     async canAccessSession(chatId, sessionId) {
         if (sessionId === '')
             return false;
-        const visibility = this.options.sessionVisibility ?? 'workspace';
+        const visibility = this.options.sessionVisibility ?? 'all';
         if (visibility === 'all')
             return true;
         const chatSessionIds = this.options.sessionMap.sessionsFor(chatId);
@@ -861,10 +862,6 @@ export class Bridge {
         }
         if (!(await this.canAccessSession(chatId, sessionId))) {
             return { kind: 'error', text: t('resume.error.sessionUnavailable') };
-        }
-        const owningChat = this.options.sessionMap.chatFor(sessionId);
-        if (owningChat !== undefined && owningChat !== chatId) {
-            return { kind: 'error', text: t('resume.error.sessionInAnotherChat') };
         }
         const agent = this.options.agentStore.get(sessionId);
         if (agent !== undefined && agent.status === 'running') {
@@ -952,8 +949,8 @@ export class Bridge {
      * @param chatId - the requesting chat.
      * @returns session rows, or `undefined` when listing is unavailable.
      */
-    async loadSessions(chatId, archived = false, scope = this.options.sessionVisibility ?? 'workspace', query) {
-        const configuredVisibility = this.options.sessionVisibility ?? 'workspace';
+    async loadSessions(chatId, archived = false, scope = this.options.sessionVisibility ?? 'all', query) {
+        const configuredVisibility = this.options.sessionVisibility ?? 'all';
         const effectiveScope = effectiveSessionScope(configuredVisibility, scope);
         const scopeOptions = {
             chatSessionIds: this.options.sessionMap.sessionsFor(chatId),
@@ -1048,23 +1045,18 @@ export class Bridge {
         }
         let messageCount = 0;
         let lastSummary;
+        let messages = [];
         if (this.options.readSession !== undefined) {
             try {
                 const log = await this.options.readSession(sessionId);
-                for (const event of log.events) {
-                    if (event?.type === 'user/message' || event?.type === 'assistant/message')
-                        messageCount += 1;
-                }
-                for (let index = log.events.length - 1; index >= 0; index -= 1) {
-                    const event = log.events[index];
-                    if (event?.type !== 'assistant/message')
+                messages = sessionHistoryMessages(log?.events);
+                messageCount = messages.length;
+                for (let index = messages.length - 1; index >= 0; index -= 1) {
+                    const message = messages[index];
+                    if (message.role !== 'assistant')
                         continue;
-                    const text = (event.data?.message?.content ?? [])
-                        .filter((block) => block?.type === 'text')
-                        .map((block) => block.text ?? '')
-                        .join('');
-                    if (text !== '') {
-                        lastSummary = text;
+                    if (message.text !== '') {
+                        lastSummary = message.text;
                         break;
                     }
                 }
@@ -1084,6 +1076,7 @@ export class Bridge {
             lastActivityAt: row.lastActivityAt ?? row.createdAt,
             messageCount,
             lastSummary,
+            messages,
             live: row.live,
             current: row.current,
             archived: archivedIds.has(sessionId),
@@ -2484,6 +2477,8 @@ export class Bridge {
             case 'command':
             case 'resume-session':
             case 'session-select':
+            case 'session-history':
+            case 'session-history-page':
             case 'session-switch':
             case 'session-page':
             case 'sessions-archived-toggle':

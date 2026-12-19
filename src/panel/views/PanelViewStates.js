@@ -11,7 +11,7 @@
  * @module @dsh-feishu/dsh-feishu/panel/views/PanelViewStates
  */
 import { buildAgentPresetPickerCard, buildConfirmCard, buildInputCard, buildModelPickerCard, buildPermissionPickerCard, buildRepoPickerCard, buildWorkspaceDetailCard, buildWorkspacePickerCard, } from '../../cards/render.js';
-import { buildSessionDetailCard, buildSessionsCard } from '../../cards/session-list.js';
+import { buildSessionDetailCard, buildSessionHistoryCard, buildSessionsCard } from '../../cards/session-list.js';
 import { permissionPresetLabel, t } from '../../i18n/index.js';
 import { panelConfirmCopy, panelInputCopy } from '../types.js';
 /** `menu` — the dashboard root: live state + recent sessions + primary actions. */
@@ -148,6 +148,24 @@ export class SessionDetailViewState {
             current: false,
             archived: false,
         }, ctx.canMutateSessions, ctx.canForkSessions);
+    }
+}
+/** `session-history` — readable conversation messages for one session. */
+export class SessionHistoryViewState {
+    key = 'session-history';
+    asyncData = true;
+    async render(ctx, chatId, view) {
+        const sessionId = view.kind === 'session-history' ? view.sessionId : t('panel.view.unknownSession');
+        const page = view.kind === 'session-history' && Number.isInteger(view.page) ? view.page : 0;
+        const detail = await ctx.sessionDetail(chatId, sessionId);
+        if (detail === undefined) {
+            return buildSessionHistoryCard({
+                sessionId,
+                title: t('panel.view.unknownSession'),
+                messages: [],
+            }, 0);
+        }
+        return buildSessionHistoryCard(detail, page);
     }
 }
 /** `picker:repo` — the project-directory picker (async: scans the roots). */

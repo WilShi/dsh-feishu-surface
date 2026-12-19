@@ -44,6 +44,8 @@ function panelViewTitle(view) {
             return t('sessions.list.title');
         case 'session-detail':
             return t('sessions.detail.title');
+        case 'session-history':
+            return t('sessions.history.title');
         case 'workspace-detail':
             return t('card.workspace.detailTitle');
         case 'workspace-remove-confirm':

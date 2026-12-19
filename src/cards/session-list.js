@@ -12,6 +12,7 @@
  */
 import { t } from '../i18n/index.js';
 import { actionValue, stripAngleBrackets } from './render.js';
+import { sessionHistoryPage } from '../session-history.js';
 /** Max sessions in the dropdown picker (Feishu's real select_static option
  *  cap — botmux measured 58 options failing, so 50 is the safe bound). */
 export const SESSION_SELECT_MAX = 50;
@@ -287,6 +288,13 @@ export function buildSessionDetailCard(view, canMutate, canFork = false) {
             }),
         });
     }
+    if (view.messageCount > 0) {
+        actions.push({
+            tag: 'button',
+            text: { tag: 'plain_text', content: t('sessions.action.history') },
+            value: actionValue({ kind: 'session-history', sessionId: view.sessionId }),
+        });
+    }
     actions.push({
         tag: 'button',
         text: { tag: 'plain_text', content: t('sessions.action.export') },
@@ -303,5 +311,59 @@ export function buildSessionDetailCard(view, canMutate, canFork = false) {
             { tag: 'hr' },
             { tag: 'action', actions },
         ],
+    };
+}
+
+/** Max characters of one message shown in a Feishu card. */
+const SESSION_HISTORY_MESSAGE_MAX = 1400;
+/**
+ * Build the readable conversation-history card for one session. Page 0 is the
+ * newest window; page buttons walk backward through older messages.
+ * @param detail - session detail with a `messages` array.
+ * @param requestedPage - zero-based page index, clamped by sessionHistoryPage.
+ */
+export function buildSessionHistoryCard(detail, requestedPage = 0) {
+    const messages = Array.isArray(detail.messages) ? detail.messages : [];
+    const page = sessionHistoryPage(messages, requestedPage);
+    const title = detail.title === undefined || detail.title === '' ? t('common.untitled') : detail.title;
+    const elements = [
+        { tag: 'markdown', content: '**' + stripAngleBrackets(title) + '** · ' + detail.sessionId },
+        { tag: 'note', elements: [{ tag: 'plain_text', content: t('sessions.history.page', { current: page.page + 1, total: page.pageCount, count: page.total }) }] },
+        { tag: 'hr' },
+    ];
+    if (page.total === 0) {
+        elements.push({ tag: 'markdown', content: t('sessions.history.empty') });
+    }
+    page.messages.forEach((message, index) => {
+        let text = message.text;
+        if (text.length > SESSION_HISTORY_MESSAGE_MAX)
+            text = text.slice(0, SESSION_HISTORY_MESSAGE_MAX) + t('sessions.history.truncated');
+        elements.push({
+            tag: 'markdown',
+            content: `**${message.role === 'user' ? t('sessions.history.user') : t('sessions.history.assistant')}**\n\n${text}`,
+        });
+        if (index < page.messages.length - 1)
+            elements.push({ tag: 'hr' });
+    });
+    if (page.pageCount > 1) {
+        const navigation = [];
+        if (page.page > 0)
+            navigation.push({
+                tag: 'button',
+                text: { tag: 'plain_text', content: t('sessions.history.newer') },
+                value: actionValue({ kind: 'session-history-page', sessionId: detail.sessionId, page: page.page - 1 }),
+            });
+        if (page.page < page.pageCount - 1)
+            navigation.push({
+                tag: 'button',
+                text: { tag: 'plain_text', content: t('sessions.history.older') },
+                value: actionValue({ kind: 'session-history-page', sessionId: detail.sessionId, page: page.page + 1 }),
+            });
+        elements.push({ tag: 'action', actions: navigation });
+    }
+    return {
+        config: { wide_screen_mode: true },
+        header: { title: { tag: 'plain_text', content: t('sessions.history.title') }, template: 'wathet' },
+        elements,
     };
 }

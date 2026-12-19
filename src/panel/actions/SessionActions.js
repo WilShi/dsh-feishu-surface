@@ -140,8 +140,47 @@ export class SessionSwitchAction extends PanelAction {
         await ctx.popToMenu(action.chatId);
     }
 }
+/** `session-history` — open the readable conversation history from the detail view. */
+export class SessionHistoryAction extends PanelAction {
+    kind = 'session-history';
+    allowedWhileWorking = true;
+    isTransition() {
+        return true;
+    }
+    async transition(ctx, action) {
+        const sessionId = action.value.sessionId;
+        if (sessionId === undefined || sessionId === '')
+            return;
+        const view = ctx.panelViewFor(action.chatId);
+        if (view.kind !== 'session-detail' || view.sessionId !== sessionId)
+            return;
+        if (!(await ctx.canAccessSession(action.chatId, sessionId)))
+            return;
+        await ctx.pushPanel(action.chatId, { kind: 'session-history', sessionId, page: 0 });
+    }
+}
+/** `session-history-page` — move between conversation-history pages. */
+export class SessionHistoryPageAction extends PanelAction {
+    kind = 'session-history-page';
+    allowedWhileWorking = true;
+    isTransition() {
+        return true;
+    }
+    async transition(ctx, action) {
+        const sessionId = action.value.sessionId;
+        const page = Number(action.value.page);
+        if (sessionId === undefined || sessionId === '' || !Number.isInteger(page) || page < 0)
+            return;
+        const view = ctx.panelViewFor(action.chatId);
+        if (view.kind !== 'session-history' || view.sessionId !== sessionId)
+            return;
+        await ctx.replacePanel(action.chatId, { kind: 'session-history', sessionId, page });
+    }
+}
 /** All session-operation actions. */
 export const SESSION_ACTIONS = [
+    new SessionHistoryAction(),
+    new SessionHistoryPageAction(),
     new SessionSwitchAction(),
     new ResumeSessionAction(),
     new SessionArchiveAction(),
