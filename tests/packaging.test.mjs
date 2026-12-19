@@ -22,6 +22,8 @@ test('client bundle no longer ships the unreachable hard-coded default Feishu pr
     const client = fs.readFileSync(path.join(root, 'lib/client.js'), 'utf8');
     assert.ok(!client.includes('168.63.22.152'));
     assert.ok(client.includes('proxyUrl: "",'));
+    assert.ok(client.includes('dsh-feishu-automatic-proxy-url'));
+    assert.ok(client.includes('proxyHint'));
 });
 
 test('the plugin patch no longer re-inserts globally provided schedule/ask-user rows', () => {
