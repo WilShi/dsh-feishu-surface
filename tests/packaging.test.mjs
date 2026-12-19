@@ -18,6 +18,12 @@ test('manifest targets DSH 0.3 and modern Cordis with no stale 0.2 version pins'
         assert.ok(!String(version).includes('0.2.2-rc.5'), name + ' still pins ' + version);
 });
 
+test('client bundle no longer ships the unreachable hard-coded default Feishu proxy', () => {
+    const client = fs.readFileSync(path.join(root, 'lib/client.js'), 'utf8');
+    assert.ok(!client.includes('168.63.22.152'));
+    assert.ok(client.includes('proxyUrl: "",'));
+});
+
 test('the plugin patch no longer re-inserts globally provided schedule/ask-user rows', () => {
     const patch = fs.readFileSync(path.join(root, 'cordis.patch.yml'), 'utf8');
     assert.ok(!patch.includes('id: schedule'));

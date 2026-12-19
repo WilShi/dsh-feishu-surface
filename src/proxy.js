@@ -2,8 +2,8 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
-/** Default company proxy used when neither config nor the environment overrides it. */
-export const DEFAULT_FEISHU_PROXY_URL = 'http://168.63.22.152:80';
+/** Default networking mode: direct. An explicit config or env proxy enables proxying. */
+export const DEFAULT_FEISHU_PROXY_URL = '';
 
 const INVALID_PROXY_MESSAGE = 'Invalid Feishu proxy URL configuration.';
 const INITIALIZATION_ERROR_MESSAGE = 'Feishu proxy networking initialization failed.';
@@ -48,7 +48,9 @@ function validateProxyUrl(candidate) {
 /** Resolve and validate the Feishu proxy URL without exposing its contents in errors. */
 export function resolveFeishuProxyUrl(config = {}) {
     const candidate = config.proxyUrl ?? process.env.FEISHU_PROXY_URL ?? DEFAULT_FEISHU_PROXY_URL;
-    return validateProxyUrl(candidate);
+    if (candidate === undefined || candidate === null || String(candidate).trim() === '')
+        return '';
+    return validateProxyUrl(String(candidate));
 }
 
 function loadAxios() {
@@ -72,6 +74,12 @@ export function createProxyFetch(proxyUrl, deps = {}) {
 
 /** Create a proxy-backed fetch implementation with explicit dispatcher cleanup. */
 export function createDisposableProxyFetch(proxyUrl, deps = {}) {
+    if (proxyUrl === undefined || proxyUrl === null || String(proxyUrl).trim() === '') {
+        const fetchImpl = deps.fetch ?? globalThis.fetch;
+        if (typeof fetchImpl !== 'function')
+            throw new ProxyConfigurationError(INITIALIZATION_ERROR_MESSAGE);
+        return { fetch: (input, init) => fetchImpl(input, init), dispose: async () => { } };
+    }
     const validatedProxyUrl = validateProxyUrl(proxyUrl);
     try {
         const loaded = deps.ProxyAgent === undefined || deps.fetch === undefined ? loadUndici() : undefined;
@@ -107,6 +115,9 @@ async function closeProxyDispatcher(dispatcher) {
 
 /** Install one proxy dispatcher used by Node's global fetch implementation. */
 export function installGlobalFetchProxy(proxyUrl, deps = {}) {
+    if (proxyUrl === undefined || proxyUrl === null || String(proxyUrl).trim() === '') {
+        return { dispatcher: undefined, dispose: async () => { } };
+    }
     const validatedProxyUrl = validateProxyUrl(proxyUrl);
     try {
         const loaded = deps.ProxyAgent === undefined ||
@@ -168,19 +179,18 @@ export function installGlobalFetchProxy(proxyUrl, deps = {}) {
  * failures throw a redacted error rather than returning a direct client.
  */
 export function createProxyNetwork(proxyUrl, deps = {}) {
-    const validatedProxyUrl = validateProxyUrl(proxyUrl);
+    const direct = proxyUrl === undefined || proxyUrl === null || String(proxyUrl).trim() === '';
+    const validatedProxyUrl = direct ? '' : validateProxyUrl(proxyUrl);
     try {
         const axios = deps.axios ?? loadAxios();
-        const HttpsProxyAgent = deps.HttpsProxyAgent ?? loadHttpsProxyAgent();
-        if (typeof axios?.create !== 'function' || typeof HttpsProxyAgent !== 'function') {
+        const HttpsProxyAgent = direct ? undefined : (deps.HttpsProxyAgent ?? loadHttpsProxyAgent());
+        if (typeof axios?.create !== 'function' || (!direct && typeof HttpsProxyAgent !== 'function')) {
             throw new TypeError('invalid proxy networking dependency');
         }
-        const agent = new HttpsProxyAgent(validatedProxyUrl);
-        const httpInstance = axios.create({
-            proxy: false,
-            httpAgent: agent,
-            httpsAgent: agent,
-        });
+        const agent = direct ? undefined : new HttpsProxyAgent(validatedProxyUrl);
+        const httpInstance = axios.create(direct
+            ? { proxy: false }
+            : { proxy: false, httpAgent: agent, httpsAgent: agent });
         httpInstance.interceptors.request.use((request) => {
             if (request.headers && !request.headers['User-Agent']) {
                 request.headers['User-Agent'] = 'dsh-feishu';

@@ -120,7 +120,7 @@ Options:
   --profile <name>          dsh profile to write credentials into (default feishu-dev)
   --dsh-home <dir>          dsh home (default $DSH_HOME or ~/.dsh)
   --proxy-url <http(s) URL> proxy for setup HTTP(S) requests
-                            (company default http://168.63.22.152:80)
+                            (omit or empty = direct connection)
   --no-open-platform-auto   manual path: paste credentials, write config, print steps
   --lark                    Lark international console origin
   --force-login             ignore a cached session and scan a fresh QR
