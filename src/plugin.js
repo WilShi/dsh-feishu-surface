@@ -31,6 +31,7 @@ import { feishuChatForRequest } from './interaction-routing.js';
 import { logFilePath } from './log-file.js';
 import { createMemoryTransport } from './memory-transport.js';
 import { registerSendFileTool } from './outbound.js';
+import { registerFeishuMessageTool } from './outbound-message.js';
 import { resolveFeishuProxyUrl } from './proxy.js';
 import { SessionMap } from './session-map.js';
 import { listSessions } from './session-query.js';
@@ -531,6 +532,15 @@ export async function apply(ctx, config, deps = {}) {
     });
     if (disposeSendFile !== undefined) {
         ctx.effect(() => () => disposeSendFile());
+    }
+    const disposeSendMessage = registerFeishuMessageTool(ctx, {
+        transport,
+        sessionMap,
+        logger,
+        recentChatIds: () => [...bridge.chatActivity.keys()].reverse(),
+    });
+    if (disposeSendMessage !== undefined) {
+        ctx.effect(() => () => disposeSendMessage());
     }
     promoteAmbientApiKey(ctx, config);
     void transport

@@ -159,7 +159,7 @@ function normalizeSettings(input: GuidedConfig): GuidedConfig {
     locale: input.locale === 'en-US' ? 'en-US' : 'zh-CN',
     groupMentionMode: input.groupMentionMode ?? 'always',
     requireWorkingDir: input.requireWorkingDir ?? true,
-    sessionVisibility: input.sessionVisibility ?? 'chat',
+    sessionVisibility: input.sessionVisibility ?? 'workspace',
     repoRoots,
   }
 }
@@ -216,7 +216,7 @@ export class FeishuSetupController {
         locale: this.config.locale === 'en-US' ? 'en-US' : 'zh-CN',
         groupMentionMode: this.config.groupMentionMode ?? 'always',
         requireWorkingDir: this.config.requireWorkingDir ?? true,
-        sessionVisibility: this.config.sessionVisibility ?? 'chat',
+        sessionVisibility: this.config.sessionVisibility ?? 'workspace',
         repoRoots: [...(this.config.repoRoots ?? [])],
       },
       ...(currentTask === undefined ? {} : { task: currentTask }),
@@ -259,7 +259,7 @@ export class FeishuSetupController {
       locale: settings.locale ?? 'zh-CN',
       groupMentionMode: settings.groupMentionMode ?? 'always',
       requireWorkingDir: settings.requireWorkingDir ?? true,
-      sessionVisibility: settings.sessionVisibility ?? 'chat',
+      sessionVisibility: settings.sessionVisibility ?? 'workspace',
       repoRoots: [...(settings.repoRoots ?? [])],
     }
   }
