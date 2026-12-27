@@ -1,5 +1,6 @@
 /** Workspace-registry mutations that require confirmation. */
 import { t } from '../../i18n/index.js';
+import { workspaceMainDirectory } from '../../workspace-compat.js';
 import { PanelAction } from './ActionRegistry.js';
 
 /** Remove a Workspace registration while preserving its directory and sessions. */
@@ -19,12 +20,16 @@ export class WorkspaceRemoveConfirmAction extends PanelAction {
         const workspace = registry.get(workspaceId);
         if (workspace === undefined)
             return { kind: 'error', text: t('panel.action.workspaceUnknown') };
+        // Read the directory before deleting: DSH 0.4 deletes the workspace's
+        // default environment together with the workspace record.
+        const directory = workspaceMainDirectory(registry, workspace);
         try {
             const removed = await registry.delete(workspaceId);
             if (!removed)
                 return { kind: 'error', text: t('panel.action.workspaceUnknown') };
             const current = ctx.services.sessionMap.cwdFor(action.chatId);
-            if (current !== undefined && current.toLowerCase() === workspace.path.toLowerCase()) {
+            if (current !== undefined && directory !== undefined &&
+                current.toLowerCase() === directory.toLowerCase()) {
                 await ctx.services.sessionMap.clearCwd(action.chatId);
                 ctx.resetChat(action.chatId);
             }

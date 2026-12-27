@@ -13,14 +13,16 @@
  *
  * @module @dsh-feishu/dsh-feishu/i18n/en-US
  */
+import { en as mobileDictionary } from '../mobile-copy.js';
 export const enMessages = {
+    ...mobileDictionary,
     // Shared fragments.
     'common.untitled': '(untitled)',
     // ── Streaming card buttons + pagination chrome ──────────────────────────
     'card.button.stopTurn': '⏹ Stop turn',
     'card.button.copy': '📋 Copy',
     'card.button.retry': '🔁 Retry',
-    'card.button.panel': '⚙️ Panel',
+    // Result cards label this original 🧭 navigation action distinctly; panel navigation retains its own header.
     'card.button.expand': '▸ Expand',
     'card.button.collapse': '▾ Collapse',
     'card.button.exportLog': '📄 Export log',

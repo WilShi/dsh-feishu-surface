@@ -13,6 +13,7 @@
 import { buildStatusCard } from '../cards/render.js';
 import { resolveDirectory } from '../directory.js';
 import { t } from '../i18n/index.js';
+import { workspaceMainDirectory } from '../workspace-compat.js';
 import { parseModelArg } from '../model-args.js';
 import { sessionSelection } from '../model-switch.js';
 import { buildSessionExport } from '../session-export.js';
@@ -285,7 +286,8 @@ export function registerSurfaceCommands(commands, host) {
                     try {
                         const existing = await registry.resolveByPath(resolved.path);
                         const workspace = existing ?? await registry.create(resolved.path);
-                        await options.sessionMap.setCwd(invocation.chatId, workspace.path ?? resolved.path);
+                        const directory = workspaceMainDirectory(registry, workspace) ?? resolved.path;
+                        await options.sessionMap.setCwd(invocation.chatId, directory);
                         await options.sessionMap.remint(invocation.chatId);
                         options.resetChat(invocation.chatId);
                         return {
@@ -294,7 +296,7 @@ export function registerSurfaceCommands(commands, host) {
                                 ? 'panel.action.workspaceAdded'
                                 : 'panel.action.workspaceSelected', {
                                 name: workspace.title ?? resolved.path,
-                                path: workspace.path ?? resolved.path,
+                                path: directory,
                             }),
                         };
                     }
@@ -329,7 +331,8 @@ export function registerSurfaceCommands(commands, host) {
                 try {
                     const registered = await options.getWorkspaceRegistry?.()?.resolveByPath(cwd);
                     if (registered !== undefined) {
-                        workspace = `${registered.title ?? cwd} (${registered.path ?? cwd})`;
+                        const directory = workspaceMainDirectory(options.getWorkspaceRegistry?.(), registered) ?? cwd;
+                        workspace = `${registered.title ?? cwd} (${directory})`;
                     }
                 }
                 catch (error) {

@@ -415,8 +415,9 @@ export class StreamingCardController {
             ...(state.errorText !== undefined ? { errorText: state.errorText } : {}),
         };
     }
-    /** Resolve action data by the exact card that was clicked. */
+    /** Resolve action data by the exact card that was clicked, preferring its final render over a later live turn. */
     actionSnapshot(chatId, messageId) {
+        const frozen=this.finishedRenders.get(chatId)?.get(messageId); if(frozen !== undefined)return frozen;
         if (this.host.cards.lastMessageId(chatId) === messageId) {
             const state = this.cardStates.get(chatId);
             return state === undefined ? undefined : this.snapshot(chatId, state);
@@ -758,6 +759,8 @@ export class StreamingCardController {
                 this.host.cards.patch(chatId, this.snapshot(chatId, state));
                 await this.host.cards.finalize(chatId, status);
                 this.captureFinishedRender(chatId, state);
+                // Navigation is independent; show it only if completion succeeded, and never wait on a guide for the reply settlement.
+                if (status !== 'error' && state.content.trim() !== '')void this.host.mobileRuntime?.offerGuide(chatId).catch(error=>this.host.logger.warn(`mobile guide entry: ${String(error)}`));
                 // Two-stage ack, stage 2: swap 👀 for the terminal emoji.
                 await this.ackTurnEnd(chatId, status);
                 const finalText = state.content.trim();
@@ -871,6 +874,14 @@ export class StreamingCardController {
     async handleStreamingAction(action) {
         this.host.logger.debug(`streaming action ${action.value.kind} on card ${action.messageId} (chat ${action.chatId})`);
         switch (action.value.kind) {
+            case 'mobile-open': {
+                const runtime = this.host.mobileRuntime;
+                if (runtime === undefined) return;
+                const state = this.cardStates.get(action.chatId);
+                const record = state?.status === 'working' && this.host.cards.lastMessageId(action.chatId) === action.messageId ? state : this.finishedRenders.get(action.chatId)?.get(action.messageId);
+                if (!record || record !== state && record.status === 'working')return;
+                return runtime.home(action.chatId);
+            }
             case 'stop': {
                 if (this.host.cards.lastMessageId(action.chatId) !== action.messageId ||
                     !this.isWorking(action.chatId)) {

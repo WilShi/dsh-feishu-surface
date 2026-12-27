@@ -473,6 +473,13 @@ function statusButtonRows(status, hasRows, collapsed) {
             type: 'danger',
             value: actionValue({ kind: 'stop' }),
         });
+        // Keep navigation distinct from stop: its button routes through the
+        // mobile handler and is allowed while the original turn continues.
+        actions.push({
+            tag: 'button',
+            text: { tag: 'plain_text', content: t('card.button.panel') },
+            value: { kind: 'mobile-open' },
+        });
     }
     else {
         if (status === 'done') {
@@ -490,7 +497,7 @@ function statusButtonRows(status, hasRows, collapsed) {
         actions.push({
             tag: 'button',
             text: { tag: 'plain_text', content: t('card.button.panel') },
-            value: actionValue({ kind: 'panel' }),
+            value: { ...actionValue({ kind: 'panel' }), mobileOrigin: 'reply' },
         });
     }
     const rows = [{ tag: 'action', actions }];

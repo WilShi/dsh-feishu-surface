@@ -196,14 +196,14 @@ export class SessionMap {
      * @param chatId - the Feishu chat id.
      * @param cwd - the absolute working directory.
      */
-    async setCwd(chatId, cwd) {
+    async setCwd(chatId, cwd, options) {
         const previous = this.cwds.get(chatId);
         if (previous !== cwd) {
             this.logger?.debug(`session map: chat ${chatId} cwd ${previous ?? '(none)'} -> ${cwd}`);
         }
         this.cwds.set(chatId, cwd);
         this.addRecentWorkspace(cwd);
-        await this.persist();
+        if(!options?.defer)await this.persist();
     }
     /**
      * The working directory pinned for a chat, or `undefined` when unset (the
@@ -311,11 +311,11 @@ export class SessionMap {
      * @param chatId - the Feishu chat id.
      * @returns the fresh session id.
      */
-    async remint(chatId) {
+    async remint(chatId, options) {
         const sessionId = this.mint();
         this.logger?.debug(`session map: remint chat ${chatId} -> fresh session ${sessionId}`);
         this.set(chatId, sessionId);
-        await this.persist();
+        if(!options?.defer)await this.persist();
         return sessionId;
     }
     /**

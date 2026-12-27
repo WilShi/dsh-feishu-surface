@@ -8,6 +8,7 @@
  * @module @dsh-feishu/dsh-feishu/panel/actions/CommandActions
  */
 import { t } from '../../i18n/index.js';
+import { workspaceMainDirectory } from '../../workspace-compat.js';
 import { isPanelInputCommand, panelConfirmCopy, panelInputCopy, } from '../types.js';
 import { PanelAction } from './ActionRegistry.js';
 /** Run one surface command handler with an invocation (shared by all three
@@ -198,7 +199,8 @@ export class PanelInputSubmitAction extends PanelAction {
                 try {
                     const existing = await registry.resolveByPath(resolved.path);
                     const workspace = existing ?? await registry.create(resolved.path);
-                    await ctx.services.sessionMap.setCwd(action.chatId, workspace.path ?? resolved.path);
+                    const directory = workspaceMainDirectory(registry, workspace) ?? resolved.path;
+                    await ctx.services.sessionMap.setCwd(action.chatId, directory);
                     await ctx.services.sessionMap.remint(action.chatId);
                     ctx.resetChat(action.chatId);
                     return {
@@ -207,7 +209,7 @@ export class PanelInputSubmitAction extends PanelAction {
                             ? 'panel.action.workspaceAdded'
                             : 'panel.action.workspaceSelected', {
                             name: workspace.title ?? resolved.path,
-                            path: workspace.path ?? resolved.path,
+                            path: directory,
                         }),
                     };
                 }
@@ -235,9 +237,8 @@ export class PanelInputSubmitAction extends PanelAction {
             const workspace = registry.get(workspaceId);
             if (workspace === undefined)
                 return { kind: 'error', text: t('panel.action.workspaceUnknown') };
-            if (registry.list().some((candidate) => candidate.id !== workspace.id && candidate.title === title)) {
-                return { kind: 'error', text: t('panel.action.workspaceNameConflict', { name: title }) };
-            }
+            // DSH 0.4 allows duplicate workspace titles (the name-conflict
+            // error was removed); do not pre-reject a title by lookup.
             return (async () => {
                 try {
                     await workspace.setTitle(title);

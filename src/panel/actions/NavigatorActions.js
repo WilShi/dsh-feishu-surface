@@ -19,6 +19,8 @@ export class PanelHomeAction extends PanelAction {
         return true;
     }
     async transition(ctx, action) {
+        const runtime=ctx.services.mobileRuntime;
+        if(runtime && action.value.mobileOrigin==='reply')return runtime.home(action.chatId);
         await ctx.openPanel(action.chatId);
     }
 }

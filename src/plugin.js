@@ -22,6 +22,7 @@ import z from '@deepseek-ai/schemastery';
 import { reserveAttachmentFile } from './attachment-naming.js';
 import { resolveAgentComposition, storedAgentPreset } from './agent-preset.js';
 import { Bridge, } from './bridge.js';
+import { registerMobileSurface } from './mobile-runtime.js';
 import { StreamingCardManager } from './cards/streaming.js';
 import { consoleExporter } from './console-exporter.js';
 import { createTranslator, setActiveLocale } from './i18n/index.js';
@@ -386,6 +387,8 @@ export async function apply(ctx, config, deps = {}) {
             (allowedUsers !== undefined && allowedUsers.length > 0),
         executeCommand: (agent, line) => executeDshCommand(ctx, agent, line),
         listSessions: (options) => listSessions(ctx, options),
+        // Read metadata without waiting for the expensive cold title fold. The index and projection cache are still bounded and refreshed by the regular query service.
+        listSessionsForPicker: (options) => listSessions(ctx, {...options,includeTitles:false,includeCachedTitles:true}),
         listSchedules: async (sessionId) => {
             const schedule = ctx.get('schedule');
             if (schedule === undefined)
@@ -482,6 +485,7 @@ export async function apply(ctx, config, deps = {}) {
         getLlm: () => ctx.get('llm'),
         getAgentPresets: () => ctx.get('agentPresets'),
     });
+    registerMobileSurface(bridge, transport);
     logger.debug(`[feishu] host services: sessionTitle=${ctx.get('sessionTitle') !== undefined} ` +
         `workspaceRegistry=${ctx.get('workspaceRegistry') !== undefined} ` +
         `permissionPresets=${ctx.get('permissionPresets') !== undefined} ` +
@@ -520,29 +524,33 @@ export async function apply(ctx, config, deps = {}) {
         ]);
     });
     // Outbound files/images: give the agent a `send_file` tool so it can
-    // deliver a workspace file/image to the chat. Feature-detect `tools`
-    // (a dsh-base service) — absent, the surface logs and the agent never
-    // sees the tool (never a broken tool). register() returns a disposer;
-    // register it as an effect so it tears down with the bundle.
-    const disposeSendFile = registerSendFileTool(ctx, {
-        transport,
-        sessionMap,
-        appId: credentials.appId,
-        logger,
-        recentChatIds: () => [...bridge.chatActivity.keys()].reverse(),
+    // deliver a workspace file/image to the chat. In DSH 0.4 the dot registry
+    // (`ctx.tools`) can activate after this plugin applies (its tool registry
+    // is mounted separately), so resolve it through `ctx.inject` instead of a
+    // one-shot `ctx.get('tools')` that would permanently skip registration.
+    // The callback reruns if `tools` is replugged; register() returns a
+    // disposer bound to the child scope so it tears down with the service.
+    ctx.inject(['tools'], (child) => {
+        const disposeSendFile = registerSendFileTool(child, {
+            transport,
+            sessionMap,
+            appId: credentials.appId,
+            logger,
+            recentChatIds: () => [...bridge.chatActivity.keys()].reverse(),
+        });
+        if (disposeSendFile !== undefined) {
+            child.effect(() => () => disposeSendFile());
+        }
+        const disposeSendMessage = registerFeishuMessageTool(child, {
+            transport,
+            sessionMap,
+            logger,
+            recentChatIds: () => [...bridge.chatActivity.keys()].reverse(),
+        });
+        if (disposeSendMessage !== undefined) {
+            child.effect(() => () => disposeSendMessage());
+        }
     });
-    if (disposeSendFile !== undefined) {
-        ctx.effect(() => () => disposeSendFile());
-    }
-    const disposeSendMessage = registerFeishuMessageTool(ctx, {
-        transport,
-        sessionMap,
-        logger,
-        recentChatIds: () => [...bridge.chatActivity.keys()].reverse(),
-    });
-    if (disposeSendMessage !== undefined) {
-        ctx.effect(() => () => disposeSendMessage());
-    }
     promoteAmbientApiKey(ctx, config);
     void transport
         .start()

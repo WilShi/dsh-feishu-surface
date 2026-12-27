@@ -1,5 +1,6 @@
 import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
+import { workspaceDirectoryStatus, workspaceMainDirectory } from './workspace-compat.js';
 
 const DEFAULT_MAX_ENTRIES = 200;
 const SKIPPED_NAMES = new Set(['node_modules', 'vendor', 'dist']);
@@ -100,25 +101,22 @@ export async function listWorkspaceDirectories(roots, options = {}) {
  * title and durable registry order.
  *
  * @param {object} registry - structural `ctx.workspaceRegistry` service.
+ * @param {Array<object>} [workspaces] - optional rows to project instead of registry.list().
  * @returns {Promise<Array<object>>} registered workspace rows.
  */
-export async function listRegisteredWorkspaces(registry) {
-    const workspaces = typeof registry?.list === 'function' ? registry.list() : [];
-    return Promise.all(workspaces.map(async (workspace) => {
-        let status = 'ok';
-        if (typeof workspace.status === 'function') {
-            try {
-                status = await workspace.status();
-            }
-            catch {
-                status = 'missing-dir';
-            }
-        }
+export async function listRegisteredWorkspaces(registry, workspaces) {
+    const rows = workspaces ?? (typeof registry?.list === 'function' ? registry.list() : []);
+    return Promise.all(rows.map(async (workspace) => {
+        // DSH 0.4 removed Workspace.path/status(); read the default
+        // environment's main directory instead (legacy fields still work).
+        const path = workspaceMainDirectory(registry, workspace);
+        const directory = typeof path === 'string' ? path : '';
+        const status = await workspaceDirectoryStatus(workspace, path);
         return {
             workspaceId: String(workspace.id),
-            name: workspace.title?.trim() || basename(workspace.path),
-            path: workspace.path,
-            root: dirname(workspace.path),
+            name: workspace.title?.trim() || (directory === '' ? String(workspace.id) : basename(directory)),
+            path: directory,
+            root: directory === '' ? undefined : dirname(directory),
             registered: true,
             sessionCount: Array.isArray(workspace.sessionIds) ? workspace.sessionIds.length : 0,
             status,

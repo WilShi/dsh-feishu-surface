@@ -260,6 +260,7 @@ export class Bridge {
         this.panel = new PanelController(this.panelHost());
         this.panel.restoreState(restoredState?.panel);
         this.interactions = new InteractionCardController(this.interactionHost());
+        this.mobileRuntime = undefined;
         this.pruneInactiveChatState();
         options.transport.onMessage((message) => {
             void this.handleMessage(message).catch((error) => {
@@ -355,10 +356,8 @@ export class Bridge {
             this.chatActivity.set(chatId, at);
         return state;
     }
-    /** Atomically persist dedup, pending files, queued turns and topic ownership. */
-    async persistSurfaceState() {
-        this.pruneInactiveChatState();
-        await this.options.surfaceState?.persist({
+    snapshotSurfaceState() {
+        return {
             dedupIds: this.dedup.snapshot(),
             pendingInbound: Object.fromEntries([...this.pendingInbound].filter(([, entries]) => entries.length > 0)),
             queued: Object.fromEntries([...this.queued].filter(([, entries]) => entries.length > 0)),
@@ -367,7 +366,16 @@ export class Bridge {
             chatTypes: Object.fromEntries(this.chatTypes),
             chatActivity: Object.fromEntries(this.chatActivity),
             panel: this.panel.snapshotState(),
-        });
+            ...(this.options.surfaceState?.load?.()?.kept !== undefined ? {kept:this.options.surfaceState.load().kept}:{}),
+            ...(this.mobileRuntime?.snapshotPreferences?.() ?? {}),
+        };
+    }
+    /** Atomically persist dedup, pending files, queued turns and topic ownership. */
+    async persistSurfaceState() {
+        this.pruneInactiveChatState();
+        const snapshot=this.snapshotSurfaceState();
+        await this.options.surfaceState?.persist(snapshot);
+        this.mobileRuntime?.markPersisted?.(snapshot);
     }
     /** Mark one chat recently active and reclaim only unprotected LRU chats. */
     touchChatState(chatId, at = Date.now()) {
@@ -452,7 +460,9 @@ export class Bridge {
      *  owns agent resolution and proactive mentions; the controller owns the
      *  card state machine. */
     streamingHost() {
+        const host=this;
         return {
+            get mobileRuntime() { return host.mobileRuntime; },
             transport: this.options.transport,
             cards: this.options.cards,
             logger: this.options.logger,
@@ -515,7 +525,7 @@ export class Bridge {
                 const workspace = registry?.get?.(workspaceId);
                 if (workspace === undefined)
                     return undefined;
-                const [row] = await listRegisteredWorkspaces({ list: () => [workspace] });
+                const [row] = await listRegisteredWorkspaces(registry, [workspace]);
                 return row;
             },
             workspaceCwd: (chatId) => this.options.sessionMap.cwdFor(chatId),
@@ -537,8 +547,10 @@ export class Bridge {
      *  bound to ONE panel card (`messageId`) — every navigation updates that
      *  card, so tapping an old card updates itself, never a different one. */
     panelContext(messageId) {
+        const host=this;
         return {
             services: {
+                get mobileRuntime() { return host.mobileRuntime; },
                 transport: this.options.transport,
                 sessionMap: this.options.sessionMap,
                 agentStore: this.options.agentStore,
@@ -872,45 +884,32 @@ export class Bridge {
         }
         let resumedAgent = agent;
         if (resumedAgent === undefined) {
-            try {
-                resumedAgent = await this.options.agentStore.resume(sessionId);
-            }
+            try { resumedAgent = await this.options.agentStore.resume(sessionId); }
             catch (error) {
                 this.options.logger.warn(`resume of session ${sessionId} failed: ${String(error)}`);
-                return {
-                    kind: 'error',
-                    text: t('resume.error.failed', { sessionId, detail: String(error) }),
-                };
+                return {kind:'error',text:t('resume.error.failed',{sessionId,detail:String(error)})};
             }
         }
-        // Adopt the resumed session's working directory as the chat's pin.
         let adopted = cwd;
         if (adopted === undefined && this.options.listSessions !== undefined) {
             try {
-                const rows = await this.options.listSessions({ includeTitles: false });
-                adopted = rows?.find((row) => row.sessionId === sessionId)?.cwd;
-            }
-            catch (error) {
-                this.options.logger.warn(`resume cwd lookup failed: ${String(error)}`);
-            }
+                const rows = await this.options.listSessions({includeTitles:false});
+                adopted = rows?.find(row => row.sessionId === sessionId)?.cwd;
+            } catch (error) { this.options.logger.warn(`resume cwd lookup failed: ${String(error)}`); }
         }
-        if (adopted !== undefined)
-            await this.options.sessionMap.setCwd(chatId, adopted);
-        // Bind the chat to the session (both directions stay consistent; the
-        // previous binding — if any — is detached).
-        this.options.sessionMap.set(chatId, sessionId);
-        const resumedPreset = this.agentPresetsService()?.composedPreset?.(resumedAgent.ctx);
-        if (resumedPreset !== undefined && resumedPreset !== '')
-            await this.options.sessionMap.setAgentPreset(chatId, resumedPreset);
-        await this.options.sessionMap.persist();
+        try {
+            if (adopted !== undefined) await this.options.sessionMap.setCwd(chatId,adopted,{defer:true});
+            this.options.sessionMap.set(chatId,sessionId);
+            const resumedPreset = this.agentPresetsService()?.composedPreset?.(resumedAgent.ctx);
+            if (resumedPreset !== undefined && resumedPreset !== '') this.options.sessionMap.agentPresets.set(chatId,resumedPreset);
+            await this.options.sessionMap.persist();
+        } catch(error) {
+            return {kind:'error',text:`${t('mobile.live.switchFailed')}: ${String(error)}`};
+        }
         this.resetChatState(chatId);
-        const hint = this.options.sessionMap.cwdFor(chatId) === undefined ? t('resume.noCwdHint') : '';
-        return {
-            kind: 'success',
-            text: t('resume.success', { sessionId }) + hint,
-        };
+        const hint=this.options.sessionMap.cwdFor(chatId)===undefined?t('resume.noCwdHint'):'';
+        return {kind:'success',text:t('resume.success',{sessionId})+hint};
     }
-    /** Fork a saved session through DSH's native controller and bind the chat to the child. */
     async forkSession(chatId, sessionId, cwd) {
         if (this.refuseWhileWorking(chatId)) {
             return { kind: 'error', text: t('command.error.turnRunning') };
@@ -949,7 +948,7 @@ export class Bridge {
      * @param chatId - the requesting chat.
      * @returns session rows, or `undefined` when listing is unavailable.
      */
-    async loadSessions(chatId, archived = false, scope = this.options.sessionVisibility ?? 'all', query) {
+    async loadSessions(chatId, archived = false, scope = this.options.sessionVisibility ?? 'all', query, listSessions = this.options.listSessions) {
         const configuredVisibility = this.options.sessionVisibility ?? 'all';
         const effectiveScope = effectiveSessionScope(configuredVisibility, scope);
         const scopeOptions = {
@@ -960,7 +959,7 @@ export class Bridge {
         let listed;
         if (this.options.listSessions !== undefined) {
             try {
-                listed = await this.options.listSessions({
+                listed = await listSessions({
                     scope: effectiveScope,
                     ...scopeOptions,
                     ...(typeof query === 'string' && query.trim() !== '' ? { query: query.trim() } : {}),
@@ -2445,6 +2444,7 @@ export class Bridge {
         this.options.logger.info(`card action ${kind ?? '?'} from ${action.operatorOpenId} in ${action.chatId}`);
         this.options.logger.debug(`card action ${kind ?? '?'} on card ${action.messageId} (chat ${action.chatId})`);
         switch (kind) {
+            case 'mobile-open':
             case 'stop':
             case 'copy':
             case 'retry':

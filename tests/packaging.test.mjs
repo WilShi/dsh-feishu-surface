@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-test('manifest targets DSH 0.3 and modern Cordis with no stale 0.2 version pins', () => {
-    assert.equal(pkg.engines.dsh, '^0.3.0-rc.3');
+test('manifest targets DSH 0.3-0.4 and modern Cordis with no stale 0.2 version pins', () => {
+    assert.equal(pkg.engines.dsh, '>=0.3.0-rc.3 <0.5.0-0');
     assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '~4.2.1');
     assert.equal(pkg.dependencies['@deepseek-ai/dsh-atomic-write'], '0.3.0-rc.3');
     assert.equal(pkg.dependencies['@deepseek-ai/schemastery'], '~3.20.1');
@@ -37,4 +37,11 @@ test('every declared type entrypoint exists and lists the generated declarations
     for (const file of ['lib/types/index.d.ts', 'lib/types/client/index.d.ts', 'lib/index.js', 'lib/client.js'])
         assert.ok(fs.existsSync(path.join(root, file)), file + ' missing');
     assert.ok(pkg.files.includes('lib/types/**/*.d.ts'));
+});
+
+test('manifest points at the community repository with DSH marketplace keywords', () => {
+    assert.equal(pkg.repository.url, 'git+https://github.com/WilShi/dsh-feishu-surface.git');
+    assert.equal(pkg.repository.directory, undefined);
+    assert.ok(pkg.keywords.includes('dsh-plugin'));
+    assert.ok(pkg.keywords.includes('deepseek-harness'));
 });

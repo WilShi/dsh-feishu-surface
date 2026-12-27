@@ -157,3 +157,9 @@ test('a hung query aborts via the timeout signal and the next call can retry', a
     const rows = await listSessions(h.ctx, { timeoutMs: 5000 });
     assert.equal(rows[0].title, 'Alpha');
 });
+test('listSessions preserves origin so session management can hide background subagent tasks', async()=>{
+    const h=makeCtx([makeRecord('main'),makeRecord('child',{origin:'subagent',parentSession:'main'})]);
+    const rows=await listSessions(h.ctx,{includeTitles:false});
+    assert.equal(rows.length,2);assert.equal(rows[0].origin,undefined);assert.equal(rows[1].origin,'subagent');
+    assert.equal(h.calls.titles,0);
+});

@@ -11,14 +11,16 @@
  *
  * @module @dsh-feishu/dsh-feishu/i18n/zh-CN
  */
+import { zh as mobileDictionary } from '../mobile-copy.js';
 export const zhMessages = {
+    ...mobileDictionary,
     // Shared fragments.
     'common.untitled': '（未命名）',
     // ── Streaming card buttons + pagination chrome ──────────────────────────
     'card.button.stopTurn': '⏹ 停止回复',
     'card.button.copy': '📋 复制',
     'card.button.retry': '🔁 重试',
-    'card.button.panel': '⚙️ 面板',
+    // Result cards label this original 🧭 navigation action distinctly; panel navigation retains its own header.
     'card.button.expand': '▸ 展开',
     'card.button.collapse': '▾ 收起',
     'card.button.exportLog': '📄 导出日志',

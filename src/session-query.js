@@ -185,13 +185,41 @@ export async function listSessions(ctx, options = {}) {
         lastActivityAt: record.header.createdAt,
         live: record.live,
         persisted: record.persisted,
+        // Session management hides background subagent task sessions (no title, not
+        // a user conversation). Other pickers still receive all rows.
+        ...(record.header.origin === undefined ? {} : { origin: record.header.origin }),
     }));
     const scoped = options.scope === undefined ? rows : filterSessionRowsByScope(rows, options.scope, {
         chatSessionIds: options.chatSessionIds ?? [],
         currentCwd: options.currentCwd,
     });
-    if (options.includeTitles === false || scoped.length === 0)
+    if (scoped.length === 0)
         return scoped;
+    if (options.includeTitles === false) {
+        // Optional zero-I/O enrichment for pickers: reuse titles already in
+        // the query cache or projection cache without starting a cold fold.
+        if (options.includeCachedTitles === true) {
+            const byId = new Map(records.map((record) => [String(record.header.id), record]));
+            const now = Date.now();
+            for (const row of scoped) {
+                const record = byId.get(row.sessionId);
+                const projected = record === undefined ? undefined : readProjectedMeta(ctx, record);
+                if (projected?.lastActivityAt !== undefined)
+                    row.lastActivityAt = projected.lastActivityAt;
+                const cached = state.titles.get(row.sessionId);
+                if (cached !== undefined && now - cached.at < SESSION_TITLE_TTL_MS) {
+                    if (cached.title !== undefined)
+                        row.title = cached.title;
+                    continue;
+                }
+                if (projected?.known === true) {
+                    row.title = projected.title;
+                    rememberTitle(state.titles, row.sessionId, projected.title);
+                }
+            }
+        }
+        return scoped;
+    }
 
     const byId = new Map(records.map((record) => [String(record.header.id), record]));
     const now = Date.now();
