@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-feishu-surface",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Feishu and Lark chat client for DSH with streaming cards, interactive approvals, workspace and Session controls",
   "type": "module",
   "license": "MIT",

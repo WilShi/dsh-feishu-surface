@@ -348,7 +348,7 @@ class MobileRuntime {
             // which validates it against the turn record. Mobile cards are token-stamped by
             // runtime.put; the streaming controller has no record for them and would drop them.
             if(kind==='mobile-open'&&!action.value?.token)return originalNow.call(b,action);
-            if(cardActionDeniedBy(action,b.options.allowedChats,b.options.allowedUsers))return;
+            if(cardActionDeniedBy(action,b.options.allowedChats,b.options.allowedUsers,b.options.allowAll===true))return;
             if(!MOBILE_KINDS.has(kind))return originalNow.call(b,action);
             return runtime.action(action);
         };

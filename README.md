@@ -16,6 +16,7 @@ This package turns a Feishu or Lark bot into a DSH client. It streams answers in
 ## Table of Contents
 
 - [Use this package](#use-this-package)
+- [Access control (default deny)](#access-control)
 - [Understand the implementation](#understand-the-implementation)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
@@ -33,6 +34,21 @@ In Feishu, send `help` or `帮助` to open the localized action panel. The panel
 In Feishu, no command is required to start navigating: after a reply, tap **🧭 Navigation** on the reply card. Active turn cards also keep this secondary button. The card opens workspaces, sessions and saved history; inspect a workspace or session first, then choose whether to switch. History paging, opening progress and navigating do not resume an Agent. Click **Continue in this chat** or explicitly switch to restore a saved session. Open progress from Home during a run; after completion, reload history for the full transcript. Card controls work only in the chat that issued them. Refresh old cards, and start again from the startup guide or a new reply after a restart, as previously issued buttons become invalid. Session visibility, chat/user allowlists still apply. `/workspaces`, `/sessions` and `/history` remain shortcuts; the former management panels retain `/workspaces-dashboard` and `/sessions-dashboard`. After the first substantive completed reply in a chat DSH may add a separate starter navigation card. It never calls the model or changes the binding. The first successful guide entry is remembered only after its card is used; other chats keep their own entry. Empty or failed turns do not receive it. Real Feishu delivery and mobile layout have not yet been verified.
 
 `/model` validates and applies the choice through the official Session controller before saving the deployment default. `/schedule` reads the official Host schedule service and displays one-time, interval, daily, weekly, and cron reminders with localized state. The `send_file` and `send_feishu_message` tools work from any DSH Session: with no `chatId` they use the Session-bound chat, else the most recently active Feishu chat; `chatId` can target a specific chat.
+
+<a id="access-control"></a>
+## Access control (default deny)
+
+Since 0.3.1 the Feishu surface rejects every inbound message and every card callback unless an access boundary is configured explicitly. This blocks a Feishu user or chat from driving the local DSH host, and stops them from clicking approval buttons.
+
+Set at least one of the following in the Feishu plugin config:
+
+- `allowedUsers`: Feishu user open ids (e.g. `ou_...`) allowed to use the bot. When `allowedChats` is empty this list alone defines the boundary.
+- `allowedChats`: Feishu chat ids (e.g. `oc_...`) allowed to send messages and click cards. When `allowedUsers` is empty this list alone defines the boundary.
+- `allowAll: true` (default `false`): explicitly allow every Feishu user and chat that can reach the bot. Anyone with access to the bot can drive your DSH host and approve tool calls — use only for a trusted, private deployment. The plugin logs a warning at startup when this is enabled.
+- With both allowlists set, an event must match both. Empty or absent allowlists mean denied (the previous "empty means everyone" behaviour is gone).
+- The environment variables `FEISHU_ALLOWED_USERS` and `FEISHU_ALLOWED_CHATS` (comma-separated) act as allowlists too; config takes precedence. `FEISHU_ALLOW_ALL=1` (or `true`) equals `allowAll: true`.
+
+An upgrade without any allowlist stops responding until you configure one.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
@@ -68,7 +84,7 @@ Stable tool and prompt prefixes remain reusable while the active Agent preset an
 
 ### DSH 0.4 compatibility
 
-This release supports DSH 0.3.0-rc.3 through 0.4.0-rc.1. DSH 0.4 removed `Workspace.path` and `Workspace.status()`: the surface reads a workspace's default environment main directory through `ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)` and derives the directory status from `fs.stat`, falling back to the legacy fields on DSH 0.3. Workspace titles may repeat, following DSH 0.4's removed name-conflict rule. The `send_file` and `send_feishu_message` tools wait for the `tools` service before registering, because that registry can activate after the Feishu plugin applies.
+This release supports DSH 0.3.0-rc.3 through 0.4.0-rc.2. DSH 0.4 removed `Workspace.path` and `Workspace.status()`: the surface reads a workspace's default environment main directory through `ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)` and derives the directory status from `fs.stat`, falling back to the legacy fields on DSH 0.3. Workspace titles may repeat, following DSH 0.4's removed name-conflict rule. The `send_file` and `send_feishu_message` tools wait for the `tools` service before registering, because that registry can activate after the Feishu plugin applies.
 
 <a id="dev-note"></a>
 ### Dev Note

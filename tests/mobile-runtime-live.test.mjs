@@ -16,7 +16,7 @@ try{
 const tr=new MemoryTransport({dir:root});await tr.start();tr.timer?.unref?.();tr.stop=async()=>{};
 const map=new SessionMap(join(root,'session.json'));map.set('chat-a','a1');
 const agent={status:'running'};let subs=0,closes=0;
-const bridge=new Bridge({transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,agentStore:{get:id=>id==='a1'?agent:undefined},onSessionEvent:()=>{subs++;return ()=>{closes++;};},onAssistantStream:()=>()=>{},readSession:async()=>({events:[]}),listSessions:async()=>[]});
+const bridge=new Bridge({allowAll:true,transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,agentStore:{get:id=>id==='a1'?agent:undefined},onSessionEvent:()=>{subs++;return ()=>{closes++;};},onAssistantStream:()=>()=>{},readSession:async()=>({events:[]}),listSessions:async()=>[]});
 registerMobileSurface(bridge,tr);const runtime=bridge.mobileRuntime;
 await runtime.showLive('chat-a');const id=tr.outbox().at(-1).messageId;
 assert.equal(tr.outbox().at(-1).card.elements.length,3);

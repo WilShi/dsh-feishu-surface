@@ -36,10 +36,12 @@ export interface Config {
   readonly apiKeyEnv?: string
   /** Group-message policy that controls when the bot requires an at-mention. */
   readonly groupMentionMode?: 'always' | 'never' | 'ambient' | 'topic'
-  /** Chat ids allowed to use the client; an empty list permits every chat. */
+  /** Chat ids allowed to use the client. Empty means no chat allowlist; without any allowlist inbound access is denied by default. */
   readonly allowedChats?: string[]
-  /** User open ids allowed to use the client; an empty list permits every user. */
+  /** User open ids allowed to use the client. Empty means no user allowlist; without any allowlist inbound access is denied by default. */
   readonly allowedUsers?: string[]
+  /** Explicitly allow every Feishu user and chat (dangerous; default false). */
+  readonly allowAll?: boolean
   /** Whether `/log` is permitted without a chat or user allowlist. */
   readonly allowLogExport?: boolean
   /** Maximum byte size of the active Feishu-only log before rotation. */

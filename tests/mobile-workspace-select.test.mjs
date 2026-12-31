@@ -18,7 +18,7 @@ test('workspace detail dropdowns use the chosen session, not the workspace metad
   setActiveLocale('zh-CN');const map=new SessionMap(join(root,'map.json'));map.set('chat','s1');
   const rows=[{sessionId:'s1',title:'Current session',cwd:root},{sessionId:'s2',title:'Saved session',cwd:root}];
   let reads=0;
-  const bridge=new Bridge({transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,cards:new StreamingCardManager(tr,{logger:quiet}),listSessions:async()=>rows,readSession:async id=>{reads++;return {events:[]};},agentStore:{get:()=>undefined},getWorkspaceRegistry:()=>({get:()=>({id:'ws-id',path:root,title:'Workspace',status:async()=> 'ok'}),list:()=>[{id:'ws-id',path:root,title:'Workspace'}]}),onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{}});
+  const bridge=new Bridge({allowAll:true,transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,cards:new StreamingCardManager(tr,{logger:quiet}),listSessions:async()=>rows,readSession:async id=>{reads++;return {events:[]};},agentStore:{get:()=>undefined},getWorkspaceRegistry:()=>({get:()=>({id:'ws-id',path:root,title:'Workspace',status:async()=> 'ok'}),list:()=>[{id:'ws-id',path:root,title:'Workspace'}]}),onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{}});
   bridge.loadSessions=async(_c,_a,_scope,_q,list=()=>rows)=>list();
   const rt=registerMobileSurface(bridge,tr);await rt.workspace('chat',root,'ws-id');
   const rec=tr.outbox().at(-1);assert.equal(rec.kind,'card');
@@ -37,7 +37,7 @@ test('session list uses display-name buttons that switch directly (no view/histo
  try{
   setActiveLocale('zh-CN');const map=new SessionMap(join(root,'map.json'));map.set('chat','s1');
   const rows=[{sessionId:'s1',title:'Current session',cwd:root},{sessionId:'s2',title:'Saved session',cwd:root},{sessionId:'s3',title:'',cwd:root},{sessionId:'sub',title:'',origin:'subagent',cwd:root}];
-  const bridge=new Bridge({transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,cards:new StreamingCardManager(tr,{logger:quiet}),listSessions:async()=>rows,readSession:async()=>({events:[]}),agentStore:{get:()=>undefined},onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{}});
+  const bridge=new Bridge({allowAll:true,transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,cards:new StreamingCardManager(tr,{logger:quiet}),listSessions:async()=>rows,readSession:async()=>({events:[]}),agentStore:{get:()=>undefined},onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{}});
   const rt=registerMobileSurface(bridge,tr);await rt.sessions('chat');
   const rec=tr.outbox().at(-1),json=JSON.stringify(rec.card),btns=rec.card.elements.flatMap(e=>e.actions??[]).filter(a=>a.tag==='button'&&a.value?.kind==='session-switch');
   assert.equal(btns.length,3,'subagent task sessions are filtered before pagination');
@@ -59,7 +59,7 @@ test('search prompt consumes a pending text reply once even while an agent entry
  try{
   setActiveLocale('zh-CN');const map=new SessionMap(join(root,'map.json'));map.set('chat','s1');
   const rows=[{sessionId:'s1',title:'Current session',cwd:root},{sessionId:'s2',title:'Saved session',cwd:root},{sessionId:'s3',title:'Another session',cwd:root}];
-  const bridge=new Bridge({transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,cards:new StreamingCardManager(tr,{logger:quiet}),listSessions:async()=>rows,readSession:async()=>({events:[]}),agentStore:{get:()=>({status:'running'})},onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{}});
+  const bridge=new Bridge({allowAll:true,transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,cards:new StreamingCardManager(tr,{logger:quiet}),listSessions:async()=>rows,readSession:async()=>({events:[]}),agentStore:{get:()=>({status:'running'})},onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{}});
   const rt=registerMobileSurface(bridge,tr);await rt.sessions('chat');
   const rec=tr.outbox().at(-1);const search=rec.card.elements.flatMap(e=>e.actions??[]).find(a=>a.value?.kind==='session-search');
   assert.ok(search,'sessions card has the search action');
@@ -77,7 +77,7 @@ test('mobile card home button with a runtime token reaches the mobile runtime, n
  try{
   setActiveLocale('zh-CN');const map=new SessionMap(join(root,'map.json'));map.set('chat','s1');
   const rows=[{sessionId:'s1',title:'Current session',cwd:root}];
-  const bridge=new Bridge({transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,cards:new StreamingCardManager(tr,{logger:quiet}),listSessions:async()=>rows,readSession:async()=>({events:[]}),agentStore:{get:()=>undefined},onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{}});
+  const bridge=new Bridge({allowAll:true,transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,cards:new StreamingCardManager(tr,{logger:quiet}),listSessions:async()=>rows,readSession:async()=>({events:[]}),agentStore:{get:()=>undefined},onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{}});
   const rt=registerMobileSurface(bridge,tr);await rt.workspaces('chat');
   const rec=tr.outbox().at(-1);const home=rec.card.elements.flatMap(e=>e.actions??[]).find(a=>a.value?.kind==='mobile-open');
   assert.ok(home,'workspace card has a home button');assert.ok(home.value.token,'runtime-put card carries a token');assert.equal(home.value.mobileOrigin,undefined);
@@ -90,7 +90,7 @@ test('history failure has a single retry link, and readable archived history is 
  try{
   setActiveLocale('zh-CN');const map=new SessionMap(join(root,'map.json'));map.set('chat','s1');
   const rows=[{sessionId:'s1',title:'Current session',cwd:root},{sessionId:'s2',title:'Corrupt archive',cwd:root,archived:true},{sessionId:'s3',title:'Empty archive',cwd:root,archived:true}];
-  const bridge=new Bridge({transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,cards:new StreamingCardManager(tr,{logger:quiet}),listSessions:async()=>rows,readSession:async id=>{if(id==='s2')throw Error('corrupt log');return {events:[]};},agentStore:{get:()=>undefined},onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{}});
+  const bridge=new Bridge({allowAll:true,transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,cards:new StreamingCardManager(tr,{logger:quiet}),listSessions:async()=>rows,readSession:async id=>{if(id==='s2')throw Error('corrupt log');return {events:[]};},agentStore:{get:()=>undefined},onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{}});
   const rt=registerMobileSurface(bridge,tr);await rt.history('chat','s2',0);
   let card=tr.outbox().at(-1).card;let btns=card.elements.flatMap(e=>e.actions??[]).filter(a=>a.tag==='button');let retries=btns.filter(a=>String(a.text?.content).includes('刷新'));
   assert.equal(retries.length,1,'one retry action only');assert.ok(btns.some(a=>a.value?.kind==='session-browser'));assert.ok(btns.some(a=>a.value?.kind==='mobile-open'));

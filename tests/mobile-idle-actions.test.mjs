@@ -16,7 +16,7 @@ function rig(extra={}){
  setActiveLocale('zh-CN');const map=new SessionMap(join(root,'map.json'));map.set('chat','s1');
  const w={id:'w1',path:root,name:'Root',title:'Root',status:async()=> 'ok',setTitle:async name=>{w.title=name;}};
  const rows=[{sessionId:'s1',title:'Current',cwd:root},{sessionId:'s2',title:'Saved',cwd:root}];
- const bridge=new Bridge({transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,cards:new StreamingCardManager(tr,{logger:quiet}),listSessions:async()=>rows,readSession:async()=>({events:[]}),getWorkspaceRegistry:()=>({get:id=>id==='w1'?w:undefined,list:()=>[w],archivedSessionIds:new Set()}),onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{},...extra});
+ const bridge=new Bridge({allowAll:true,transport:tr,sessionMap:map,logger:quiet,defaultCwd:root,cards:new StreamingCardManager(tr,{logger:quiet}),listSessions:async()=>rows,readSession:async()=>({events:[]}),getWorkspaceRegistry:()=>({get:id=>id==='w1'?w:undefined,list:()=>[w],archivedSessionIds:new Set()}),onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{},...extra});
  const rt=registerMobileSurface(bridge,tr);return {root,tr,map,bridge,rt,w};
 }
 test('idle new conversation success remints the mapping and returns a fresh home card', async()=>{const g=rig({agentStore:{get:()=>undefined}});try{await g.tr.start();await g.map.setCwd('chat',g.root);await g.rt.newConversation('chat');assert.notEqual(g.map.get('chat'),'s1');assert.ok(g.map.get('chat'));assert.equal(g.map.cwdFor('chat'),g.root);assert.equal(g.tr.outbox().at(-1).kind,'card');assert.match(JSON.stringify(g.tr.outbox().at(-1).card),/新对话/);}finally{await g.tr.stop();rmSync(g.root,{recursive:true,force:true});}});

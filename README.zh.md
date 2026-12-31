@@ -16,6 +16,7 @@ DSH 命令菜单对 `/feishu-status` 的标题和描述提供本地化展示，�
 ## 目录
 
 - [使用方式](#use-this-package)
+- [访问控制（默认拒绝）](#access-control)
 - [实现方式](#understand-the-implementation)
 - [Model Experience](#model-experience)
 - [已知限制和后续工作](#known-limitations-and-deferred-work)
@@ -33,6 +34,21 @@ Desktop 升级时会自动替换已停用的 `@dsh-feishu/dsh-feishu` 配置行�
 在飞书里不必先记命令：收到回答后点回复卡上的「🧭 导航」，运行中的卡也保留这个辅助按钮，即可从卡片进入工作区、会话列表或历史。工作区列表先查看、再决定切换；会话列表可在不改变当前绑定的情况下查看详情和已保存历史。历史以最新优先分页（每页三条），归档会话可只读打开。真正点击「在当前聊天继续」或切换后才恢复原会话；查看历史、进度和导航不会启动 Agent。运行中从首页打开进度卡，可查看最近草稿或工具阶段、刷新或停止当前任务；结束后手动回历史回读。卡片按钮只在签发它的聊天内有效，旧卡需刷新，重启后可从导航中选择卡片入口，早先签发的按钮会失效。默认显示部署策略允许的会话，`sessionVisibility`、`allowedChats` 和 `allowedUsers` 仍生效。`/workspaces`、`/sessions` 和 `/history` 保留作为快捷命令；原管理面板入口仍可用 `/workspaces-dashboard`、`/sessions-dashboard`。新聊天首次正常产生回答后，另有一张入门导航卡；它独立于回答、不额外调用模型，实际点过一次后才记住，其他聊天的相同入口单独处理。首轮空内容或失败不会展示该卡。飞书临时消息推送与手机排版尚未实测。
 
 `/model` 会先通过官方会话控制器校验并切换当前会话，再保存默认模型。`/schedule` 直接读取官方 Host 定时任务服务，支持展示一次性、间隔、每天、每周和 Cron 提醒及其中文状态。`send_file` 与 `send_feishu_message` 工具在任意 DSH 会话中可用：默认发送到该会话绑定的飞书聊天，否则发送到最近活跃的飞书聊天，也可用 `chatId` 指定。
+
+<a id="access-control"></a>
+## 访问控制（默认拒绝）
+
+从 0.3.1 起，如果没有显式配置访问边界，所有飞书入站消息和卡片回调都会被拒绝，从而阻止任意飞书用户或群聊驱动本机 DSH 宿主、点击审批按钮。
+
+请在飞书插件配置里至少设置以下之一：
+
+- `allowedUsers`：允许使用机器人的飞书用户 open id（如 `ou_...`）。未配置 `allowedChats` 时，仅这一个名单即构成访问边界。
+- `allowedChats`：允许发消息、点卡片的飞书会话 id（如 `oc_...`）。未配置 `allowedUsers` 时，仅这一个名单即构成访问边界。
+- `allowAll: true`（默认 `false`）：显式允许所有能访问机器人的飞书用户和会话。任何能触达机器人的人都可以驱动你的 DSH 宿主并批准工具调用——仅限可信的私有部署，启用时启动日志会给出警告。
+- 两个名单都配置时，事件必须同时匹配两者。名单缺失或为空一律拒绝（旧的“空名单=所有人”行为已移除）。
+- 环境变量 `FEISHU_ALLOWED_USERS`、`FEISHU_ALLOWED_CHATS`（逗号分隔）同样作为白名单；配置优先。`FEISHU_ALLOW_ALL=1`（或 `true`）等价于 `allowAll: true`。
+
+升级后如果未配置任何名单，机器人会停止响应，直到完成配置。
 
 <a id="understand-the-implementation"></a>
 ## 实现方式
@@ -68,7 +84,7 @@ Desktop 升级时会自动替换已停用的 `@dsh-feishu/dsh-feishu` 配置行�
 
 ### DSH 0.4 兼容性
 
-本版本支持 DSH 0.3.0-rc.3 至 0.4.0-rc.1。DSH 0.4 移除了 `Workspace.path` 与 `Workspace.status()`：本插件改用 `ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)` 读取工作区默认环境的主目录，并用 `fs.stat` 判定目录状态，同时在 DSH 0.3 上回退到旧字段。工作区标题不再要求唯一，与 DSH 0.4 取消 name-conflict 规则一致。`send_file` 与 `send_feishu_message` 工具会等待 `tools` 服务就绪后再注册，因为该注册表可能在飞书插件启动后才激活。
+本版本支持 DSH 0.3.0-rc.3 至 0.4.0-rc.2。DSH 0.4 移除了 `Workspace.path` 与 `Workspace.status()`：本插件改用 `ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)` 读取工作区默认环境的主目录，并用 `fs.stat` 判定目录状态，同时在 DSH 0.3 上回退到旧字段。工作区标题不再要求唯一，与 DSH 0.4 取消 name-conflict 规则一致。`send_file` 与 `send_feishu_message` 工具会等待 `tools` 服务就绪后再注册，因为该注册表可能在飞书插件启动后才激活。
 
 <a id="dev-note"></a>
 ### 开发备注

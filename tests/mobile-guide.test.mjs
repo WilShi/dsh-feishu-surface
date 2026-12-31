@@ -19,7 +19,7 @@ test('new guide is shown on a substantive native completion, retired after an ac
     try{
         const map=new SessionMap(join(root,'map.json'));map.set('chat','session');const state=new SurfaceStateStore(join(root,'surface.json'));await state.persist({mobile:{workspaces:{chat:'w'}},panel:{latest:[],roots:[],views:[]},kept:'preserved'});
         const cards=new StreamingCardManager(tr,{throttleMs:0,logger:quiet});let calls=0;const agent={status:'running',inbox:{push(){}},followup(){calls++;},async cancel(){}};
-        const bridge=new Bridge({transport:tr,sessionMap:map,logger:quiet,cards,defaultCwd:root,agentStore:{get:()=>agent},onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{},surfaceState:state,listSessions:async()=>[]});registerMobileSurface(bridge,tr);
+        const bridge=new Bridge({allowAll:true,transport:tr,sessionMap:map,logger:quiet,cards,defaultCwd:root,agentStore:{get:()=>agent},onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{},surfaceState:state,listSessions:async()=>[]});registerMobileSurface(bridge,tr);
         await bridge.streaming.beginTurn('chat','user1','普通对话');
         await bridge.streaming.handleEvent('session',{type:'turn/end',data:{reason:{kind:'completed'}}});await pause();
         assert.equal(tr.outbox().filter(r=>r.kind==='card'&&JSON.stringify(r.card).includes('workspace-browser')).length,0,'empty failed or incomplete turn does not show a guide');

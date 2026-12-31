@@ -58,6 +58,7 @@ export const Config = z.object({
         .required(false),
     allowedChats: z.array(z.string()).required(false),
     allowedUsers: z.array(z.string()).required(false),
+    allowAll: z.boolean().required(false),
     allowLogExport: z.boolean().required(false),
     logMaxBytes: z.natural().min(1024).required(false),
     logMaxFiles: z.natural().min(1).required(false),
@@ -100,11 +101,12 @@ export function defaultDataDir() {
     return join(dshHome(), 'feishu');
 }
 /** Resolve the user allowlist: config first, then the `FEISHU_ALLOWED_USERS`
- *  environment variable (comma-separated open ids; the integration-test
- *  seam — sender open ids are fixed there). Empty means no restriction. */
+ * environment variable (comma-separated open ids). An empty result means no
+ * user allowlist; with no chat allowlist either, inbound access is denied by
+ * default (see resolveAllowAll). */
 export function resolveAllowedUsers(config) {
     // Schemastery materializes absent optional arrays as `[]` — treat an empty
-    // list as "no restriction" exactly like an absent one.
+    // list as not configured.
     if (config.allowedUsers !== undefined && config.allowedUsers.length > 0) {
         return config.allowedUsers;
     }
@@ -117,7 +119,8 @@ export function resolveAllowedUsers(config) {
         .filter((id) => id !== '');
 }
 /** Resolve the chat allowlist: config first, then `FEISHU_ALLOWED_CHATS`
- *  (comma-separated chat ids). Empty means no restriction. */
+ * (comma-separated chat ids). Empty means no chat allowlist; with no user
+ * allowlist either, inbound access is denied by default. */
 export function resolveAllowedChats(config) {
     if (config.allowedChats !== undefined && config.allowedChats.length > 0) {
         return config.allowedChats;
@@ -129,6 +132,18 @@ export function resolveAllowedChats(config) {
         .split(',')
         .map((id) => id.trim())
         .filter((id) => id !== '');
+}
+/** Resolve the explicit all-access opt-in: config first, then the
+ *  `FEISHU_ALLOW_ALL` environment variable (1/true). Default false: with no
+ *  allowlist configured, all inbound messages and card actions are denied. */
+export function resolveAllowAll(config) {
+    if (config.allowAll === true)
+        return true;
+    const env = process.env.FEISHU_ALLOW_ALL;
+    if (env === undefined)
+        return false;
+    const value = env.trim().toLowerCase();
+    return value === '1' || value === 'true';
 }
 /** Resolve the group mention mode: config first, then
  *  `FEISHU_GROUP_MENTION_MODE` (always | never | ambient | topic). */
@@ -265,10 +280,17 @@ export async function apply(ctx, config, deps = {}) {
     logger.debug(`[feishu] dataDir=${dataDir}`);
     const allowedUsers = resolveAllowedUsers(config);
     const allowedChats = resolveAllowedChats(config);
+    const allowAll = resolveAllowAll(config);
     const groupMentionMode = resolveGroupMentionMode(config);
     const unknownCommand = resolveUnknownCommand(config);
-    logger.debug(`[feishu] routing: allowedChats=${allowedChats !== undefined && allowedChats.length > 0 ? allowedChats.join(',') : '(all)'} ` +
-        `allowedUsers=${allowedUsers !== undefined && allowedUsers.length > 0 ? allowedUsers.length : '(all)'} ` +
+    const hasAllowlist = (allowedUsers?.length ?? 0) > 0 || (allowedChats?.length ?? 0) > 0;
+    if (allowAll) {
+        logger.warn('[feishu] allowAll=true: any Feishu user/chat that can reach this bot may drive this DSH host; configure allowedUsers/allowedChats instead when possible');
+    } else if (!hasAllowlist) {
+        logger.warn('[feishu] default deny: no allowedUsers/allowedChats configured; every inbound message and card action is ignored until an allowlist is set or allowAll: true');
+    }
+    logger.debug(`[feishu] access: allowAll=${allowAll} allowedChats=${allowedChats !== undefined && allowedChats.length > 0 ? allowedChats.join(',') : '(none)'} ` +
+        `allowedUsers=${allowedUsers !== undefined && allowedUsers.length > 0 ? allowedUsers.length : '(none)'} ` +
         `groupMentionMode=${groupMentionMode ?? 'always'} unknownCommand=${unknownCommand ?? 'reply'}`);
     const transportFactory = deps.createTransport ?? defaultTransportFactory(dataDir);
     const transport = transportFactory(credentials, logger, proxyUrl);
@@ -364,6 +386,7 @@ export async function apply(ctx, config, deps = {}) {
         ...(groupMentionMode !== undefined ? { groupMentionMode } : {}),
         ...(allowedChats !== undefined ? { allowedChats } : {}),
         ...(allowedUsers !== undefined ? { allowedUsers } : {}),
+        ...(allowAll ? { allowAll: true } : {}),
         ...(unknownCommand !== undefined ? { unknownCommand } : {}),
         ...(config.repoRoots !== undefined ? { repoRoots: config.repoRoots } : {}),
         ...(config.requireWorkingDir !== undefined
@@ -382,7 +405,7 @@ export async function apply(ctx, config, deps = {}) {
         ...(config.maxPendingAttachments !== undefined
             ? { maxPendingAttachments: config.maxPendingAttachments }
             : {}),
-        logExportEnabled: config.allowLogExport === true ||
+        logExportEnabled: config.allowLogExport === true || allowAll ||
             (allowedChats !== undefined && allowedChats.length > 0) ||
             (allowedUsers !== undefined && allowedUsers.length > 0),
         executeCommand: (agent, line) => executeDshCommand(ctx, agent, line),

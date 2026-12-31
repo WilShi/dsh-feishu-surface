@@ -24,7 +24,7 @@ test('workspace-neutral session and history navigation is readable without start
     const listSessions=async(options)=>{const result=rows.map(r=>({...r}));return (options?.scope==='chat'||options?.scope==='workspace')?result.filter(r=>r.sessionId.startsWith('a')):result;};
     const logs={b2:{events:[]}};for(let i=0;i<13;i++){logs.b2.events.push({type:'user/message',data:{source:{kind:'user'},content:[{type:'text',text:`history-message-${i}`}]}},{type:'assistant/message',data:{message:{content:[{type:'text',text:`history-answer-${i}`}]}}});}
     const resumed=[],reads=[];const workspaces=[{id:'wa',title:'Alpha',path:a},{id:'wb',title:'Beta',path:b}];
-    const bridge=new Bridge({transport:tr,sessionMap:map,logger:quiet,defaultCwd:a,cards:new StreamingCardManager(tr,{throttleMs:1,logger:quiet}),surfaceState:new SurfaceStateStore(join(root,'surface.json'),quiet),
+    const bridge=new Bridge({allowAll:true,transport:tr,sessionMap:map,logger:quiet,defaultCwd:a,cards:new StreamingCardManager(tr,{throttleMs:1,logger:quiet}),surfaceState:new SurfaceStateStore(join(root,'surface.json'),quiet),
       agentStore:{get:()=>undefined,resume:async(sessionId)=>{resumed.push(sessionId);return {session:{id:sessionId}}; }},
       readSession:async(id)=>{reads.push(id);if(logs[id]===undefined)throw new Error('not found');return logs[id];},
       getWorkspaceRegistry:()=>({get:(id)=>{const w=workspaces.find(w=>w.id===id);return w?{...w,setTitle:async(name)=>{w.title=name;},status:async()=>'ok'}:undefined;},list:()=>workspaces}),listSessions:(opts)=>rows.map(r=>({...r})).filter(r=>opts?.scope==='chat'?r.sessionId.startsWith('a'):true),onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{},

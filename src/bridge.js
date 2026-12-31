@@ -32,7 +32,7 @@ import { scanMultipleProjects } from './projects.js';
 import { buildSessionExport } from './session-export.js';
 import { sessionHistoryMessages } from './session-history.js';
 import { effectiveSessionScope, filterArchivedSessionRows, filterSessionRowsByScope } from './session-visibility.js';
-import { cardActionDeniedBy } from './interaction-routing.js';
+import { accessDeniedBy, cardActionDeniedBy } from './interaction-routing.js';
 import { listRegisteredWorkspaces, listWorkspaceDirectories } from './workspaces.js';
 export { isPanelInputCommand, PANEL_CONFIRM_SPEC, PANEL_INPUT_SPEC, panelConfirmCopy, panelInputCopy, } from './panel/types.js';
 import { turnTitle } from './cards/StreamingCardController.js';
@@ -2271,14 +2271,19 @@ export class Bridge {
      * @returns whether the surface should respond to this message.
      */
     async shouldRespond(message) {
-        const allowed = this.options.allowedChats ?? [];
-        if (allowed.length > 0 && !allowed.includes(message.chatId)) {
-            this.options.logger.info(`ignoring message from chat ${message.chatId}: not in allowlist`);
+        const deniedBy = accessDeniedBy(message.chatId, message.senderOpenId,
+            this.options.allowedChats ?? [], this.options.allowedUsers ?? [],
+            this.options.allowAll === true);
+        if (deniedBy === 'unconfigured') {
+            this.options.logger.warn(`ignoring message from chat ${message.chatId}: no allowedChats/allowedUsers configured and allowAll is false (default deny; configure an allowlist or set allowAll: true)`);
             return false;
         }
-        const allowedUsers = this.options.allowedUsers ?? [];
-        if (allowedUsers.length > 0 && !allowedUsers.includes(message.senderOpenId)) {
+        if (deniedBy === 'user') {
             this.options.logger.info(`ignoring message from user ${message.senderOpenId}: not in user allowlist`);
+            return false;
+        }
+        if (deniedBy === 'chat') {
+            this.options.logger.info(`ignoring message from chat ${message.chatId}: not in chat allowlist`);
             return false;
         }
         if (message.chatType === 'p2p') {
@@ -2430,7 +2435,11 @@ export class Bridge {
         // answer approvals from an allowed chat.
         const allowedUsers = this.options.allowedUsers ?? [];
         const allowedChats = this.options.allowedChats ?? [];
-        const deniedBy = cardActionDeniedBy(action, allowedChats, allowedUsers);
+        const deniedBy = cardActionDeniedBy(action, allowedChats, allowedUsers, this.options.allowAll === true);
+        if (deniedBy === 'unconfigured') {
+            this.options.logger.warn(`ignoring card action from chat ${action.chatId}: no allowedChats/allowedUsers configured and allowAll is false (default deny; configure an allowlist or set allowAll: true)`);
+            return;
+        }
         if (deniedBy === 'user') {
             this.options.logger.info(`ignoring card action from user ${action.operatorOpenId}: not in user allowlist`);
             return;

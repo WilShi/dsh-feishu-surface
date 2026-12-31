@@ -101,7 +101,7 @@ test('mobile workspace views and detail use 0.4 environment directories', async 
         map.set('chat', 's1');
         const rows = [{ sessionId: 's1', title: 'Current session', cwd: root }];
         const registry = v4Registry(root);
-        const bridge = new Bridge({ transport: tr, sessionMap: map, logger: quiet, defaultCwd: root,
+        const bridge = new Bridge({allowAll:true, transport: tr, sessionMap: map, logger: quiet, defaultCwd: root,
             cards: new StreamingCardManager(tr, { logger: quiet }), listSessions: async () => rows,
             readSession: async () => ({ events: [] }), agentStore: { get: () => undefined },
             getWorkspaceRegistry: () => registry, onSessionEvent: () => () => {}, onAssistantStream: () => () => {} });
@@ -166,7 +166,7 @@ test('mobile workspace list keeps two 0.4 workspaces that share a main directory
             get: (id) => workspaces.find((entry) => entry.id === id),
             environments: { mainDirectory: () => root },
         };
-        const bridge = new Bridge({ transport: tr, sessionMap: map, logger: quiet, defaultCwd: root,
+        const bridge = new Bridge({allowAll:true, transport: tr, sessionMap: map, logger: quiet, defaultCwd: root,
             cards: new StreamingCardManager(tr, { logger: quiet }), listSessions: async () => [],
             agentStore: { get: () => undefined }, getWorkspaceRegistry: () => registry,
             onSessionEvent: () => () => {}, onAssistantStream: () => () => {} });

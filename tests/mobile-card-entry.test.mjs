@@ -17,7 +17,7 @@ test('reply navigation and the normal chat queue work without slash commands or 
     try{
         const map=new SessionMap(join(root,'map.json'));map.set('chat','existing');const stream=new StreamingCardManager(tr,{throttleMs:0,logger:quiet});let cancels=0,followups=0;
         const agent={status:'running',inbox:{push(){}},followup(){followups++;},async cancel(){cancels++;}};
-        const bridge=new Bridge({transport:tr,sessionMap:map,logger:quiet,cards:stream,defaultCwd:root,onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{},agentStore:{get:id=>id==='existing'?agent:undefined},listSessions:async()=>[]});
+        const bridge=new Bridge({allowAll:true,transport:tr,sessionMap:map,logger:quiet,cards:stream,defaultCwd:root,onSessionEvent:()=>()=>{},onAssistantStream:()=>()=>{},agentStore:{get:id=>id==='existing'?agent:undefined},listSessions:async()=>[]});
         registerMobileSurface(bridge,tr);await bridge.streaming.beginTurn('chat','trigger-1','任务进行中');const working=tr.outbox().at(-1);
         // The optional follow-up control is independent from stop and cannot interrupt a running conversation.
         assert.equal(find(working,'stop').text.content,'⏹ 停止回复');const open=find(working,'mobile-open');assert.equal(open.text.content,'🧭 导航');assert.ok(open);assert.ok(find(working,'stop'));await bridge.handleCardAction({chatId:'chat',messageId:working.messageId,operatorOpenId:'u',value:{...open.value}});assert.ok(find(tr.outbox().at(-1),'workspace-browser'));assert.equal(cancels,0);assert.equal(followups,0);
